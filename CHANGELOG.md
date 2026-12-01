@@ -7,17 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 1.6.1 - 2026-12-01
+
 Thanks to @npkhang99 for the fixes to the dropdown's bars and plan pill (#32), and to @nazimaraz for the fix for expired tokens with no refresh token (#35).
 
 ### Fixed
-- The bars in the dropdown could stop short of the end again: a refresh while
-  the dropdown was closed sized them from the track's default 300px instead of
-  its real width, and opening the dropdown did not correct them. Most visible
-  with "Show usage left", where a 100% bar stopped about 20px short (#32).
-- The plan pill in the dropdown ("TEAM", "MAX 5x") was nearly invisible with
-  the light shell style: its text was a fixed light peach. It now takes the
-  dropdown's text color, so it reads in light and dark mode. Its color can
-  still be set under "Popup UI" (#32).
+- The bars in the dropdown could stop short of the end again: a refresh while the dropdown was closed sized them from the track's default 300px instead of its real width, and opening the dropdown did not correct them. Most visible with "Show usage left", where a 100% bar stopped about 20px short (#32).
+- The plan pill in the dropdown ("TEAM", "MAX 5x") was nearly invisible with the light shell style: its text was a fixed light peach. It now takes the dropdown's text color, so it reads in light and dark mode. Its color can still be set under "Popup UI" (#32).
 - A profile whose Claude Code token on disk had expired and had no refresh token showed "Session expired" on every poll and no usage. This happens with a long-lived `claude setup-token` token, or once Claude Desktop is the only thing signed in. Such a token can never be refreshed, so the extension no longer asks for a new one. It uses the profile's own sign-in instead, or shows the profile as signed out and points to Connect in its settings (#35).
 
 ## 1.6.0 - 2026-10-22
