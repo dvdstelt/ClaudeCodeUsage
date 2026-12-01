@@ -7,16 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-Thanks to @Power-tile for the idea of the pace marker (#26).
-
-### Added
-- A "Show usage left" option: the panel and the popup show how much of each
-  usage window and of the extra usage is left instead of how much is used,
-  and the gauges fill with what is left. Their colors still follow the usage,
-  and near the limit the gauge's empty part turns amber or red too, so the
-  warning stays visible when little is left. Off by default (#25).
-- A pace marker on the meters in the dropdown: a thin line at the usage that an even rate of use gives by now. For example, one day into the 7-day window the line is at 1/7 (about 14%). A fill past the line is ahead of pace. With "Show usage left" on, the line is at the share an even rate leaves (6/7 in that example), so a fill short of the line is ahead of pace. The marker is on by default. The new "Pace marker" group on the "Popup UI" tab has a switch for it, its color (by default the popup's text color), its line width, and how far it reaches above and below the bar. A meter with no reset time and the extra-usage meter have no line.
-
 ### Fixed
 - The bars in the dropdown could stop short of the end again: a refresh while
   the dropdown was closed sized them from the track's default 300px instead of
@@ -27,6 +17,14 @@ Thanks to @Power-tile for the idea of the pace marker (#26).
   dropdown's text color, so it reads in light and dark mode. Its color can
   still be set under "Popup UI" (#32).
 - A profile whose Claude Code token on disk had expired and had no refresh token showed "Session expired" on every poll and no usage. This happens with a long-lived `claude setup-token` token, or once Claude Desktop is the only thing signed in. Such a token can never be refreshed, so the extension no longer asks for a new one. It uses the profile's own sign-in instead, or shows the profile as signed out and points to Connect in its settings (#35).
+
+## 1.6.0 - 2026-10-22
+
+Thanks to @npkhang99 for the "Show usage left" option (#25), and to @Power-tile for the idea of the pace marker (#26).
+
+### Added
+- A "Show usage left" option: the panel and the popup show how much of each usage window and of the extra usage is left instead of how much is used, and the gauges fill with what is left. Their colors still follow the usage, and near the limit the gauge's empty part turns amber or red too, so the warning stays visible when little is left. Off by default (#25).
+- A pace marker on the meters in the dropdown: a thin line at the usage that an even rate of use gives by now. For example, one day into the 7-day window the line is at 1/7 (about 14%). A fill past the line is ahead of pace. With "Show usage left" on, the line is at the share an even rate leaves (6/7 in that example), so a fill short of the line is ahead of pace. The marker is on by default. The new "Pace marker" group on the "Popup UI" tab has a switch for it, its color (by default the popup's text color), its line width, and how far it reaches above and below the bar. A meter with no reset time and the extra-usage meter have no line.
 
 ## 1.5.1 - 2026-10-14
 
