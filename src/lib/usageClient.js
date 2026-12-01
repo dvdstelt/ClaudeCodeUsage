@@ -335,6 +335,16 @@ export class UsageClient {
             const expiresAt = Number(oauth.expiresAt) || 0;
             if (expiresAt && expiresAt - Date.now() > REFRESH_SKEW_MS)
                 return oauth.accessToken;
+            // An expired token with no refresh token can never be renewed:
+            // a long-lived `claude setup-token` token, or a CLI login whose
+            // credentials file Claude Desktop no longer keeps current. Asking
+            // the token endpoint with an empty refresh token only earns a 400
+            // and a "session expired" error on every poll, and signing in to
+            // Claude Code again may not help. Treat it like no on-disk
+            // credentials: use this profile's in-app sign-in, or show it as
+            // signed out so the Connect flow in prefs is the obvious next step.
+            if (!oauth.refreshToken)
+                return this._settingsToken();
             try {
                 return await this._refreshFileToken(root);
             } catch (e) {

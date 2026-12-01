@@ -26,6 +26,7 @@ Thanks to @Power-tile for the idea of the pace marker (#26).
   the light shell style: its text was a fixed light peach. It now takes the
   dropdown's text color, so it reads in light and dark mode. Its color can
   still be set under "Popup UI" (#32).
+- A profile whose Claude Code token on disk had expired and had no refresh token showed "Session expired" on every poll and no usage. This happens with a long-lived `claude setup-token` token, or once Claude Desktop is the only thing signed in. Such a token can never be refreshed, so the extension no longer asks for a new one. It uses the profile's own sign-in instead, or shows the profile as signed out and points to Connect in its settings (#35).
 
 ## 1.5.1 - 2026-10-14
 
