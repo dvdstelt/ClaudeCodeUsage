@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+Thanks to @npkhang99 for the fixes to the dropdown's bars and plan pill (#32), and to @nazimaraz for the fix for expired tokens with no refresh token (#35).
+
 ### Fixed
 - The bars in the dropdown could stop short of the end again: a refresh while
   the dropdown was closed sized them from the track's default 300px instead of
