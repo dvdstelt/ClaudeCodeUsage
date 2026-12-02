@@ -382,22 +382,42 @@ test('usageFileProblem accepts a fresh file with windows', () => {
                 scope: {model: {display_name: 'Fable'}}},
         ],
     };
-    assert.equal(usageFileProblem(doc, now), null);
-    // Without fetched_at there is nothing to judge the age by: accepted.
-    assert.equal(usageFileProblem({limits: doc.limits}, now), null);
+    assert.equal(usageFileProblem(doc, {now}), null);
+    // Without fetched_at or a modification time there is nothing to judge
+    // the age by: accepted.
+    assert.equal(usageFileProblem({limits: doc.limits}, {now}), null);
 });
 
 test('usageFileProblem rejects a stale file, an empty one, and non-objects', () => {
     const now = Date.parse('2026-12-01T12:00:00Z');
     const limits = [{kind: 'session', group: 'session', percent: 5, resets_at: '2026-12-01T15:00:00Z'}];
-    const stale = usageFileProblem({fetched_at: '2026-12-01T11:00:00Z', limits}, now);
+    const stale = usageFileProblem({fetched_at: '2026-12-01T11:00:00Z', limits}, {now});
     assert.match(stale, /stale \(last updated 60 min ago\)/);
     // Exactly at the limit is still fine; one minute later is not.
     const edge = new Date(now - USAGE_FILE_MAX_AGE_MS).toISOString();
-    assert.equal(usageFileProblem({fetched_at: edge, limits}, now), null);
-    assert.match(usageFileProblem({fetched_at: '2026-12-01T12:00:00Z', limits: [], stale: true}, now), /no usage windows/);
-    assert.match(usageFileProblem([], now), /usage object/);
-    assert.match(usageFileProblem(null, now), /usage object/);
+    assert.equal(usageFileProblem({fetched_at: edge, limits}, {now}), null);
+    const late = new Date(now - USAGE_FILE_MAX_AGE_MS - 60 * 1000).toISOString();
+    assert.match(usageFileProblem({fetched_at: late, limits}, {now}), /stale \(last updated 31 min ago\)/);
+    assert.match(usageFileProblem({fetched_at: '2026-12-01T12:00:00Z', limits: [], stale: true}, {now}), /no usage windows/);
+    assert.match(usageFileProblem([], {now}), /usage object/);
+    assert.match(usageFileProblem(null, {now}), /usage object/);
+});
+
+test('usageFileProblem falls back to the modification time without fetched_at', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const limits = [{kind: 'session', group: 'session', percent: 5, resets_at: '2026-12-01T15:00:00Z'}];
+    const minutesAgo = m => now - m * 60 * 1000;
+    // No fetched_at: the modification time decides, with the same limit.
+    assert.equal(usageFileProblem({limits}, {now, modifiedAt: minutesAgo(5)}), null);
+    assert.equal(usageFileProblem({limits}, {now, modifiedAt: minutesAgo(30)}), null);
+    assert.match(usageFileProblem({limits}, {now, modifiedAt: minutesAgo(31)}), /stale \(last updated 31 min ago\)/);
+    // A fetched_at that does not parse counts as missing.
+    assert.match(usageFileProblem({fetched_at: 'yesterday', limits}, {now, modifiedAt: minutesAgo(45)}), /stale \(last updated 45 min ago\)/);
+    // A valid fetched_at wins over the modification time.
+    const oldFetch = new Date(minutesAgo(45)).toISOString();
+    assert.match(usageFileProblem({fetched_at: oldFetch, limits}, {now, modifiedAt: minutesAgo(1)}), /stale \(last updated 45 min ago\)/);
+    const newFetch = new Date(minutesAgo(5)).toISOString();
+    assert.equal(usageFileProblem({fetched_at: newFetch, limits}, {now, modifiedAt: minutesAgo(45)}), null);
 });
 
 console.log(`\n${passed} tests passed`);

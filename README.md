@@ -112,6 +112,36 @@ The extension **never asks for your password**. It uses an OAuth token in one of
 
    An in-app sign-in stops working on a fixed date, about four weeks after you connect. The automatic refresh does not change that date. Only a new **Connect** does. The preferences window shows the date next to "Connected", and in the last three days the popup shows it too. Click **Connect** again before that date to keep the usage on screen.
 
+## Reading usage from a file
+
+A profile can show usage from a local JSON file instead of asking the API, and then needs no sign-in at all. This is for setups where something else already sees each account's limits, for example a proxy in front of several accounts that writes one file per account. The extension only reads the file, on every refresh.
+
+The file has the shape of the usage API's response. A minimal one:
+
+```json
+{
+  "fetched_at": "2026-12-02T14:00:00Z",
+  "limits": [
+    {"kind": "session", "group": "session", "percent": 42, "severity": "normal", "resets_at": "2026-12-02T17:00:00Z"}
+  ]
+}
+```
+
+`fetched_at` says when the writer last refreshed the file; without it, the file's modification time counts. Once that is more than 30 minutes ago, the profile shows an error instead of the old numbers, so a writer that has stopped does not go unnoticed. Further `limits` entries (`weekly_all`, or `weekly_scoped` with `scope.model.display_name` for a per-model window) and a `spend` block for extra usage work as in the API's response; `AGENTS.md` lists the fields.
+
+The preferences have no field for it. Set `usageFile` on the profile in the `profiles` key with dconf instead. That key holds the profile list as JSON, so dump it, add `"usageFile"` to the profile, and load it back:
+
+```sh
+dconf dump /org/gnome/shell/extensions/claude-usage/ > claude-usage.ini
+# In claude-usage.ini, extend the profile in the profiles= line, e.g. from
+#   {"id":"p…","label":"Work","configDir":"/home/you/.claude-work"}
+# to
+#   {"id":"p…","label":"Work","configDir":"/home/you/.claude-work","usageFile":"~/.cache/claude-usage/work.json"}
+dconf load /org/gnome/shell/extensions/claude-usage/ < claude-usage.ini
+```
+
+The panel picks up the change at once, and a leading `~/` is expanded. In the preferences, the profile's sign-in row then names the file it reads instead of offering **Connect**, which is also how you can tell the change took effect. To go back to the API, remove `usageFile` the same way. To check a file before pointing a profile at it, run `gjs -m tools/poll.js --usage-file PATH` from a clone of this repository.
+
 ## Development
 
 See `AGENTS.md` for the data sources and conventions in detail.

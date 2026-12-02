@@ -413,14 +413,17 @@ export const USAGE_FILE_MAX_AGE_MS = 30 * 60 * 1000;
 // Checks a usage document read from a local file instead of the API (a
 // profile's `usageFile`). The file has the shape of the usage endpoint's
 // response, plus an optional top-level `fetched_at` (ISO 8601) saying when its
-// writer last refreshed it. Returns null when the document can be shown, or a
-// short reason for the panel when it cannot.
-export function usageFileProblem(usage, now = Date.now(), maxAgeMs = USAGE_FILE_MAX_AGE_MS) {
+// writer last refreshed it. Without a valid `fetched_at` the file's
+// modification time (`modifiedAt`, ms since the epoch) is used instead, so a
+// writer that stopped is noticed either way. Returns null when the document
+// can be shown, or a short reason for the panel when it cannot.
+export function usageFileProblem(usage, {now = Date.now(), modifiedAt = null, maxAgeMs = USAGE_FILE_MAX_AGE_MS} = {}) {
     if (!usage || typeof usage !== 'object' || Array.isArray(usage))
         return 'Usage file does not hold a usage object';
     const fetchedAt = Date.parse(usage.fetched_at ?? '');
-    if (Number.isFinite(fetchedAt) && now - fetchedAt > maxAgeMs)
-        return `Usage file is stale (last updated ${Math.round((now - fetchedAt) / 60000)} min ago)`;
+    const updatedAt = Number.isFinite(fetchedAt) ? fetchedAt : modifiedAt;
+    if (Number.isFinite(updatedAt) && now - updatedAt > maxAgeMs)
+        return `Usage file is stale (last updated ${Math.round((now - updatedAt) / 60000)} min ago)`;
     if (normalizeWindows(usage).length === 0)
         return 'Usage file holds no usage windows yet';
     return null;

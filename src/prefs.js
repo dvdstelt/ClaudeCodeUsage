@@ -327,30 +327,6 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             folderRow.add_suffix(changeBtn);
             row.add_row(folderRow);
 
-            // Optional local JSON file in the usage endpoint's shape. When set,
-            // the profile shows that file instead of asking the API, so it
-            // needs no sign-in (e.g. for accounts behind a proxy that writes
-            // one such file per account). Empty means "use the API".
-            const fileRow = new Adw.EntryRow({
-                title: 'Usage file (optional, replaces the API)',
-                text: profile.usageFile ?? '',
-                show_apply_button: true,
-            });
-            fileRow.set_tooltip_text('Path to a JSON file in the shape of the usage API response, e.g. ~/.cache/quota/accounts/work.json. Leave empty to use the API.');
-            fileRow.connect('apply', () => {
-                const profiles = loadProfiles(settings);
-                const p = profiles.find(x => x.id === profile.id);
-                if (!p)
-                    return;
-                const path = fileRow.get_text().trim();
-                if (path)
-                    p.usageFile = path;
-                else
-                    delete p.usageFile;
-                persist(profiles);
-            });
-            row.add_row(fileRow);
-
             this._addSignInRows(row, settings, profile, window);
 
             if (!canRemove)
@@ -558,7 +534,8 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
     // the browser for a PKCE flow that comes back to a loopback server here by
     // itself), a fallback that pastes the code instead, and Disconnect. Each
     // profile signs in to its own Claude account, so the tokens are stored per
-    // profile id rather than as one shared credential.
+    // profile id rather than as one shared credential. A profile with a usage
+    // file needs no sign-in: its status line names the file instead.
     _addSignInRows(expander, settings, profile, window) {
         const hasInApp = () => getToken(settings, profile.id) !== null;
 
@@ -629,10 +606,25 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         disconnectRow.set_visible(hasInApp());
         expander.add_row(disconnectRow);
 
+        // A profile that reads a usage file (set by hand with dconf) uses no
+        // token at all, so it names the file instead of offering Connect. That
+        // is also where a dconf edit shows that it took effect.
+        if (profile.usageFile) {
+            // A path is plain text, not Pango markup.
+            statusRow.set_use_markup(false);
+            statusRow.set_subtitle(`Reads ${profile.usageFile}`);
+            connectRow.set_visible(false);
+        }
+
         // Claude Code's own credentials win when they are usable, so say so
-        // rather than implying the user still has to sign in here.
+        // rather than implying the user still has to sign in here. A usage-file
+        // profile keeps Disconnect only while an old in-app sign-in is still
+        // stored, so that one can be removed.
         const refreshStatus = async () => {
-            if (hasInApp()) {
+            if (profile.usageFile) {
+                setStatus('Not needed', false);
+                disconnectRow.set_visible(hasInApp());
+            } else if (hasInApp()) {
                 showConnected();
                 disconnectRow.set_visible(true);
             } else if (await claudeCodeCredentialsAvailable(profile.configDir)) {

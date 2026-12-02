@@ -24,9 +24,10 @@ function credentialsPath(configDir) {
 }
 
 // "~/x" -> "$HOME/x", so a usage file can be entered the way people type
-// paths. Anything else is returned unchanged; empty input gives null.
+// paths. Anything else is returned unchanged; empty input, or anything that
+// is not a string, gives null.
 export function expandHome(path) {
-    if (!path)
+    if (typeof path !== 'string' || !path)
         return null;
     if (path === '~')
         return GLib.get_home_dir();
@@ -409,13 +410,16 @@ export class UsageClient {
     }
 
     // Reads usage from the profile's usage file (async, like all shell file
-    // IO). Rejects with a UsageError whose message the panel can show as is;
-    // a cancellation is passed through untouched so teardown stays silent.
+    // IO), and the file's modification time, which the age check uses when
+    // the file carries no fetched_at. Rejects with a UsageError whose message
+    // the panel can show as is; a cancellation is passed through untouched so
+    // teardown stays silent.
     async _readUsageFile(cancellable) {
-        let bytes;
+        const file = Gio.File.new_for_path(this._usageFile);
+        let bytes, modifiedAt;
         try {
             bytes = await new Promise((resolve, reject) => {
-                Gio.File.new_for_path(this._usageFile).load_contents_async(cancellable, (f, res) => {
+                file.load_contents_async(cancellable, (f, res) => {
                     try {
                         const [ok, data] = f.load_contents_finish(res);
                         resolve(ok ? data : null);
@@ -423,6 +427,17 @@ export class UsageClient {
                         reject(e);
                     }
                 });
+            });
+            modifiedAt = await new Promise((resolve, reject) => {
+                file.query_info_async('time::modified', Gio.FileQueryInfoFlags.NONE,
+                    GLib.PRIORITY_DEFAULT, cancellable, (f, res) => {
+                        try {
+                            const time = f.query_info_finish(res).get_modification_date_time();
+                            resolve(time ? time.to_unix() * 1000 : null);
+                        } catch (e) {
+                            reject(e);
+                        }
+                    });
             });
         } catch (e) {
             if (e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
@@ -435,7 +450,7 @@ export class UsageClient {
         } catch {
             throw new UsageError(`Usage file ${this._usageFile} is not valid JSON`);
         }
-        const problem = usageFileProblem(usage);
+        const problem = usageFileProblem(usage, {modifiedAt});
         if (problem)
             throw new UsageError(problem);
         return usage;
