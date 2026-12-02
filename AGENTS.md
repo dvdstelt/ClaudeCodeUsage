@@ -73,8 +73,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
     warn/crit also tints its track in the level color (`trackTint()`), since
     its fill, the share left, is then nearly empty. The popup is covered the
     same way: `Meter`, the popup half of `ProfileView.applyStyle()`
-    (`_setLineState()` keeps the extra-usage / error line's state class and
-    inline style together), and
+    (`_setLineState()` keeps the extra-usage, sign-in and error lines' state
+    class and inline style together), and
     the popup shell in `ClaudeUsageIndicator._applyStyle()`. An inline
     background beats the stylesheet's `:hover`, so while the button's
     background is changed `_styleUsageButton()` sets a derived hover shade
@@ -88,14 +88,17 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
     track's width while the track is laid out. Do not size the fill with
     `set_width()` from the track's width: a poll while the popup is closed
     reads a stale width, and the bars stay short when it opens.
+  - Sign-in reminder: `ProfileView._renderSignIn()` shows a line under the meters in the last three days before the profile's Connect sign-in stops working (`signInReminder()` in tokenStore.js), only while the token comes from that sign-in (`UsageClient.usingInAppSignIn`). The line uses `cu-extra` with `cu-warn`, so it follows the extra-usage line's UI settings and needs no setting of its own. After that moment, a 401 shows "Sign-in ended on <date>" instead of "Session expired".
 - `src/prefs.js` — Adwaita preferences (element toggles, the "Panel reflects"
   window switches, refresh interval, the "Claude profiles" list), bound to
   GSettings, on the "General" tab, plus one tab per entry of `UI_PAGES`
   ("Shared UI", "Top-Bar UI", "Popup UI") built by `lib/uiStylePage.js` (the top-bar one
   is also where the two divider texts are edited). Each profile row
-  carries its own PKCE sign-in (`_addSignInRows`): a status line that reads
-  "Using Claude Code", "Connected", or "Not connected", plus Connect, a field
-  for the pasted code, and Disconnect.
+  carries its own PKCE sign-in (`_addSignInRows`):
+  - A status line: "Using Claude Code", "Connected until <day>" (plain "Connected" while the day is unknown, "Ended, connect again" after it), or "Not connected".
+  - Connect: opens the browser with a loopback redirect and waits for the code on a local server (`lib/oauthCallback.js`), so nothing is pasted.
+  - "Use a code" (shown while the browser is out): the fallback with the manual redirect, which shows a field for the pasted code.
+  - Disconnect.
 - `src/schemas/` — GSettings schema (`org.gnome.shell.extensions.claude-usage`).
   Keys: `show-icon`/`show-percentage`/`show-tier` (label)/`show-tier-icon`/`show-reset` (bool),
   `show-remaining` (bool, show 100% minus usage, for the windows and the
@@ -136,6 +139,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `claudeCodeCredentialsAvailable(configDir)`, `defaultConfigDir()`
   (`~/.claude`), and `discoverConfigDirs()` (finds `~/.claude` and sibling
   `~/.claude-*` directories that already hold credentials).
+  It records which sign-in served the last token (`usingInAppSignIn`) and gives the stored end of the in-app sign-in (`inAppSignInEnd()`). A renewal keeps that end from the response, or the stored one when the response has none. `tools/test-usageClient.js` covers this under plain `gjs` with the token endpoint stubbed.
 - `src/lib/profiles.js` — the profile list: `loadProfiles`/`saveProfiles`
   (JSON in the `profiles` GSettings key) and `ensureProfiles` (seeds the list
   from `discoverConfigDirs()` once, gated by `profiles-initialized`). Kept
@@ -147,6 +151,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   pre-per-profile single sign-in onto the one profile entitled to it. No
   imports at all, so it is unit-testable under plain `node`
   (`tools/test-tokenStore.mjs`).
+  Each entry also keeps `refreshExpiresAt`: the moment the sign-in stops working, which renewing never moves. `refreshDeadline()` reads it from a token response (`refresh_token_expires_in`), and `signInReminder()` decides the popup's reminder for the last `SIGN_IN_REMINDER_MS` (three days).
+- `src/lib/oauthCallback.js`: the loopback end of Connect. `listenForCallback({state})` starts a `Soup.Server` on a free localhost port (IPv4 and IPv6, same port), returns the `http://localhost:<port>/callback` redirect URI, and resolves with the code when the browser comes back with the right state. It refuses other states and keeps waiting, rejects on an error or after 10 minutes, rejects with `CallbackCancelled` on `stop()`, and stops listening when the wait ends. For prefs only. No Gtk or shell imports, so `tools/test-oauthCallback.js` drives it with real HTTP requests under plain `gjs`.
 - `src/lib/uiStyle.js` — the UI settings: a table (`UI_STYLE_GROUPS`) of
   every style value preferences can change, each group on exactly one of
   the `UI_PAGES` tabs (`page`: `shared`, `topbar` or `popup`), each value with an id
@@ -236,6 +242,9 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
 - `tools/test-uiStylePage.js` — builds all three UI tabs against
   in-memory settings and drives its controls (needs a display and a compiled
   schema; shows no window): `gjs -m tools/test-uiStylePage.js`.
+- `tools/test-tokenStore.mjs`: pure-`node` tests for `tokenStore.js`: `node tools/test-tokenStore.mjs`.
+- `tools/test-usageClient.js`: `UsageClient` token handling with the token endpoint stubbed (no network): `gjs -m tools/test-usageClient.js`.
+- `tools/test-oauthCallback.js`: the loopback callback server, with requests to 127.0.0.1 and ::1: `gjs -m tools/test-oauthCallback.js`.
 - `tools/compile-schemas.sh` — recompiles the GSettings schema for a
   development install, and fails loudly if a key in the XML is missing from the
   result. A no-op when the compiled file is already current.
@@ -261,6 +270,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `anthropic-version: 2023-06-01`.
 - Refresh: `POST https://platform.claude.com/v1/oauth/token` with
   `grant_type=refresh_token` and the public Claude Code `client_id`.
+- Sign-in end: every token response (refresh and code exchange) carries `refresh_token_expires_in`, the seconds until the refresh token stops working, and with it the whole sign-in. Renewing does not move that moment. On 2026-12-02 it fell about 27 days after Connect, and earlier Connect sign-ins ended after about 30 days. Claude Code stores the same value as `refreshTokenExpiresAt`. The response also carries `token_uuid`, `organization` and `account`, which the extension does not use.
+- Connect: `https://claude.ai/oauth/authorize` with PKCE and a loopback `redirect_uri` of `http://localhost:<port>/callback`, the redirect Claude Code uses with the same client id. The paste fallback uses `https://console.anthropic.com/oauth/code/callback`, which shows the code to paste. The code exchange must repeat the `redirect_uri` of its authorize request.
 
 These are undocumented internal endpoints and may change without notice.
 

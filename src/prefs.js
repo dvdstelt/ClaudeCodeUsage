@@ -13,7 +13,8 @@ import {
     DEFAULT_EXPIRES_IN, encoder, decoder,
 } from './lib/oauth.js';
 import {loadProfiles, saveProfiles, makeProfileId, labelForDirName, ensureProfiles} from './lib/profiles.js';
-import {getToken, setToken, clearToken} from './lib/tokenStore.js';
+import {getToken, setToken, clearToken, refreshDeadline, SIGN_IN_REMINDER_MS} from './lib/tokenStore.js';
+import {listenForCallback, CallbackCancelled} from './lib/oauthCallback.js';
 import {PANEL_SELECTORS, migratePanelWindows} from './lib/usageModel.js';
 import {UI_PAGES} from './lib/uiStyle.js';
 import {buildUiStylePage} from './lib/uiStylePage.js';
@@ -326,7 +327,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             folderRow.add_suffix(changeBtn);
             row.add_row(folderRow);
 
-            this._addSignInRows(row, settings, profile);
+            this._addSignInRows(row, settings, profile, window);
 
             if (!canRemove)
                 return row;
@@ -530,10 +531,11 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
     }
 
     // Adds this profile's own sign-in rows: a status line, Connect (which opens
-    // the browser for a PKCE flow), a field to paste the returned code, and
-    // Disconnect. Each profile signs in to its own Claude account, so the tokens
-    // are stored per profile id rather than as one shared credential.
-    _addSignInRows(expander, settings, profile) {
+    // the browser for a PKCE flow that comes back to a loopback server here by
+    // itself), a fallback that pastes the code instead, and Disconnect. Each
+    // profile signs in to its own Claude account, so the tokens are stored per
+    // profile id rather than as one shared credential.
+    _addSignInRows(expander, settings, profile, window) {
         const hasInApp = () => getToken(settings, profile.id) !== null;
 
         const statusRow = new Adw.ActionRow({title: 'Sign-in'});
@@ -546,9 +548,28 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             statusLabel.set_css_classes(good ? ['success'] : ['dim-label']);
         };
 
+        // The in-app sign-in's state with the day it stops working, which
+        // only a new Connect moves. A sign-in made before the extension kept
+        // that day learns it at its next renewal; until then it is plain
+        // "Connected".
+        const showConnected = () => {
+            const end = Number(getToken(settings, profile.id)?.refreshExpiresAt) || 0;
+            const now = Date.now();
+            if (end && end <= now) {
+                statusLabel.set_label('Ended, connect again');
+                statusLabel.set_css_classes(['error']);
+            } else if (end) {
+                const day = GLib.DateTime.new_from_unix_local(Math.floor(end / 1000)).format('%a %-d %b');
+                statusLabel.set_label(`Connected until ${day}`);
+                statusLabel.set_css_classes([end - now <= SIGN_IN_REMINDER_MS ? 'warning' : 'success']);
+            } else {
+                setStatus('Connected', true);
+            }
+        };
+
         const connectRow = new Adw.ActionRow({
             title: 'Connect this profile',
-            subtitle: 'Opens your browser to authorize this account.',
+            subtitle: 'Opens your browser to authorize this account. It comes back here by itself.',
         });
         const connectButton = new Gtk.Button({
             label: 'Connect', valign: Gtk.Align.CENTER, css_classes: ['suggested-action'],
@@ -556,6 +577,18 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         connectRow.add_suffix(connectButton);
         connectRow.set_activatable_widget(connectButton);
         expander.add_row(connectRow);
+
+        // Shown while the browser is out, for a browser that cannot come back
+        // to localhost (one in a sandbox, or on another machine).
+        const pasteRow = new Adw.ActionRow({
+            title: 'Browser did not come back?',
+            subtitle: 'Authorize again and paste the code it shows.',
+        });
+        const pasteButton = new Gtk.Button({label: 'Use a code', valign: Gtk.Align.CENTER});
+        pasteRow.add_suffix(pasteButton);
+        pasteRow.set_activatable_widget(pasteButton);
+        pasteRow.set_visible(false);
+        expander.add_row(pasteRow);
 
         const codeRow = new Adw.EntryRow({title: 'Paste code from browser', show_apply_button: true});
         codeRow.set_visible(false);
@@ -576,7 +609,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         // rather than implying the user still has to sign in here.
         const refreshStatus = async () => {
             if (hasInApp()) {
-                setStatus('Connected', true);
+                showConnected();
                 disconnectRow.set_visible(true);
             } else if (await claudeCodeCredentialsAvailable(profile.configDir)) {
                 setStatus('Using Claude Code', true);
@@ -588,30 +621,140 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         };
         refreshStatus();
 
-        // PKCE state for the in-progress flow.
-        let codeVerifier = null;
-        let oauthState = null;
+        // The sign-in in progress: its PKCE verifier and state, the redirect
+        // URI its authorize request named (the token exchange must repeat it),
+        // and the loopback wait when there is one.
+        let flow = null;
+        const cancelFlow = () => {
+            flow?.callback?.stop();
+            flow = null;
+        };
+        // Stop listening on localhost when the window goes away.
+        window?.connect('close-request', () => {
+            cancelFlow();
+            return false;
+        });
 
-        connectButton.connect('clicked', () => {
-            codeVerifier = randomToken();
-            oauthState = randomToken();
+        const newFlow = redirectUri => ({verifier: randomToken(), state: randomToken(), redirectUri, callback: null});
+
+        const openAuthorizePage = f => {
             const params = [
                 'response_type=code',
                 `client_id=${encodeURIComponent(CLIENT_ID)}`,
-                `redirect_uri=${encodeURIComponent(REDIRECT_URI)}`,
+                `redirect_uri=${encodeURIComponent(f.redirectUri)}`,
                 `scope=${encodeURIComponent(OAUTH_SCOPES)}`,
-                `code_challenge=${encodeURIComponent(codeChallenge(codeVerifier))}`,
+                `code_challenge=${encodeURIComponent(codeChallenge(f.verifier))}`,
                 'code_challenge_method=S256',
-                `state=${encodeURIComponent(oauthState)}`,
+                `state=${encodeURIComponent(f.state)}`,
             ].join('&');
             Gio.AppInfo.launch_default_for_uri(`${AUTHORIZE_URL}?${params}`, null);
+        };
+
+        // Trades the code for tokens and stores them, with the day the sign-in
+        // stops working.
+        const exchangeCode = (f, code, state) => {
+            setStatus('Exchanging code\u2026', false);
+            connectButton.set_sensitive(false);
+
+            const body = JSON.stringify({
+                grant_type: 'authorization_code',
+                code,
+                state,
+                client_id: CLIENT_ID,
+                redirect_uri: f.redirectUri,
+                code_verifier: f.verifier,
+            });
+            const session = new Soup.Session();
+            const message = Soup.Message.new('POST', TOKEN_URL);
+            message.request_headers.append('Content-Type', 'application/json');
+            message.set_request_body_from_bytes(
+                'application/json', new GLib.Bytes(encoder.encode(body)));
+
+            session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (sess, result) => {
+                // A code from the browser is used once; a pasted one can be
+                // corrected and applied again.
+                if (f.callback && flow === f)
+                    flow = null;
+                try {
+                    const bytes = sess.send_and_read_finish(result);
+                    const text = bytes ? decoder.decode(bytes.get_data()) : '';
+                    if (message.status_code !== 200) {
+                        console.error(`Claude Code Usage Monitor prefs: token exchange HTTP ${message.status_code}: ${text}`);
+                        setStatus(`Error ${message.status_code}`, false);
+                        return;
+                    }
+                    const resp = JSON.parse(text);
+                    const now = Date.now();
+                    setToken(settings, profile.id, {
+                        accessToken: resp.access_token,
+                        refreshToken: resp.refresh_token ?? '',
+                        expiresAt: now + (resp.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
+                        refreshExpiresAt: refreshDeadline(resp, now),
+                    });
+                    // prefs is short-lived and may exit as soon as the window
+                    // closes; force the token to disk rather than trusting the
+                    // backend's async flush, or a sign-in done just before
+                    // closing is silently lost.
+                    Gio.Settings.sync();
+                    showConnected();
+                    codeRow.set_visible(false);
+                    disconnectRow.set_visible(true);
+                    if (flow === f)
+                        flow = null;
+                } catch (e) {
+                    console.error(`Claude Code Usage Monitor prefs: token exchange failed: ${e.message}`);
+                    setStatus('Exchange failed', false);
+                } finally {
+                    connectButton.set_sensitive(true);
+                    pasteRow.set_visible(false);
+                }
+            });
+        };
+
+        // The fallback: the authorize page shows a code to paste here.
+        const startPasteFlow = () => {
+            cancelFlow();
+            flow = newFlow(REDIRECT_URI);
+            openAuthorizePage(flow);
+            pasteRow.set_visible(false);
             codeRow.set_text('');
             codeRow.set_visible(true);
             setStatus('Waiting for code\u2026', false);
+        };
+
+        connectButton.connect('clicked', () => {
+            cancelFlow();
+            const f = newFlow(null);
+            try {
+                f.callback = listenForCallback({state: f.state});
+            } catch (e) {
+                console.error(`Claude Code Usage Monitor prefs: cannot listen on localhost, pasting a code instead: ${e.message}`);
+                startPasteFlow();
+                return;
+            }
+            f.redirectUri = f.callback.redirectUri;
+            flow = f;
+            openAuthorizePage(f);
+            codeRow.set_visible(false);
+            pasteRow.set_visible(true);
+            setStatus('Waiting for the browser\u2026', false);
+            f.callback.result.then(code => {
+                if (flow === f)
+                    exchangeCode(f, code, f.state);
+            }, e => {
+                if (e instanceof CallbackCancelled || flow !== f)
+                    return;
+                flow = null;
+                pasteRow.set_visible(false);
+                console.error(`Claude Code Usage Monitor prefs: sign-in callback: ${e.message}`);
+                setStatus(/timed out/i.test(e.message) ? 'Timed out, try again' : 'Not completed', false);
+            });
         });
 
+        pasteButton.connect('clicked', startPasteFlow);
+
         codeRow.connect('apply', () => {
-            if (!codeVerifier) {
+            if (!flow || flow.callback) {
                 setStatus('Click Connect first', false);
                 return;
             }
@@ -620,7 +763,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             // pasted callback URL.
             const input = codeRow.get_text().trim();
             let code = input;
-            let state = oauthState;
+            let state = flow.state;
             try {
                 const url = new URL(input);
                 if (url.searchParams.has('code'))
@@ -640,63 +783,15 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
                 return;
             }
 
-            setStatus('Exchanging code\u2026', false);
-            connectButton.set_sensitive(false);
-
-            const body = JSON.stringify({
-                grant_type: 'authorization_code',
-                code,
-                state,
-                client_id: CLIENT_ID,
-                redirect_uri: REDIRECT_URI,
-                code_verifier: codeVerifier,
-            });
-            const session = new Soup.Session();
-            const message = Soup.Message.new('POST', TOKEN_URL);
-            message.request_headers.append('Content-Type', 'application/json');
-            message.set_request_body_from_bytes(
-                'application/json', new GLib.Bytes(encoder.encode(body)));
-
-            session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (sess, result) => {
-                try {
-                    const bytes = sess.send_and_read_finish(result);
-                    const text = bytes ? decoder.decode(bytes.get_data()) : '';
-                    if (message.status_code !== 200) {
-                        console.error(`Claude Code Usage Monitor prefs: token exchange HTTP ${message.status_code}: ${text}`);
-                        setStatus(`Error ${message.status_code}`, false);
-                        return;
-                    }
-                    const resp = JSON.parse(text);
-                    setToken(settings, profile.id, {
-                        accessToken: resp.access_token,
-                        refreshToken: resp.refresh_token ?? '',
-                        expiresAt: Date.now() + (resp.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
-                    });
-                    // prefs is short-lived and may exit as soon as the window
-                    // closes; force the token to disk rather than trusting the
-                    // backend's async flush, or a sign-in done just before
-                    // closing is silently lost.
-                    Gio.Settings.sync();
-                    setStatus('Connected', true);
-                    codeRow.set_visible(false);
-                    disconnectRow.set_visible(true);
-                    codeVerifier = null;
-                    oauthState = null;
-                } catch (e) {
-                    console.error(`Claude Code Usage Monitor prefs: token exchange failed: ${e.message}`);
-                    setStatus('Exchange failed', false);
-                } finally {
-                    connectButton.set_sensitive(true);
-                }
-            });
+            exchangeCode(flow, code, state);
         });
 
         disconnectButton.connect('clicked', () => {
+            cancelFlow();
             clearToken(settings, profile.id);
             Gio.Settings.sync();
             codeRow.set_visible(false);
-            codeVerifier = null;
-            oauthState = null;
+            pasteRow.set_visible(false);
             refreshStatus();
         });
     }

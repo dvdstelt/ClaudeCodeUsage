@@ -1,7 +1,8 @@
 // Per-profile OAuth tokens from the in-app (PKCE) sign-in, kept as a JSON
 // object in the "profile-tokens" GSettings key, keyed by profile id:
 //
-//   {"p1abc": {"accessToken": "...", "refreshToken": "...", "expiresAt": 173…}}
+//   {"p1abc": {"accessToken": "...", "refreshToken": "...", "expiresAt": 173…,
+//              "refreshExpiresAt": 173…}}
 //
 // Each profile signs in to its own Claude account, so a second profile no
 // longer has to borrow the first one's token. Tokens live here rather than in
@@ -38,14 +39,54 @@ export function getToken(settings, profileId) {
     return entry?.accessToken ? entry : null;
 }
 
-// Stores (or replaces) one profile's tokens. expiresAt is a millisecond
-// timestamp; pass 0 when the endpoint didn't say.
-export function setToken(settings, profileId, {accessToken, refreshToken = '', expiresAt = 0}) {
+// Stores (or replaces) one profile's tokens. expiresAt (when the access token
+// runs out) and refreshExpiresAt (when the refresh token does, and with it the
+// whole sign-in) are millisecond timestamps; pass 0 when the endpoint didn't say.
+export function setToken(settings, profileId, {accessToken, refreshToken = '', expiresAt = 0, refreshExpiresAt = 0}) {
     if (!settings || !profileId)
         return;
     const map = loadAll(settings);
-    map[profileId] = {accessToken, refreshToken, expiresAt};
+    map[profileId] = {accessToken, refreshToken, expiresAt, refreshExpiresAt};
     saveAll(settings, map);
+}
+
+// A sign-in has a hard end: the refresh token stops working a fixed time after
+// Connect (seen: about 27 to 30 days), and renewing it does not move that
+// moment. The token endpoint reports what is left as refresh_token_expires_in
+// (seconds) in every response. This turns that into a millisecond timestamp,
+// or returns `fallback` (the value already stored) when the response doesn't
+// carry a usable one.
+export function refreshDeadline(response, now, fallback = 0) {
+    const seconds = response?.refresh_token_expires_in;
+    return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+        ? now + seconds * 1000
+        : fallback;
+}
+
+// How long before the end the popup starts saying so. Three days still shows
+// it on a working day when the end falls on a weekend.
+export const SIGN_IN_REMINDER_MS = 3 * 24 * 3600 * 1000;
+
+// The reminder for a sign-in that ends at refreshExpiresAt: null while the end
+// is unknown or more than SIGN_IN_REMINDER_MS away, otherwise {msLeft, ended,
+// left}, where `left` reads "in 3 days", "in 5 hours" or "within the hour"
+// (null once ended). Whole units are rounded down, so it never promises more
+// time than there is.
+export function signInReminder(refreshExpiresAt, now) {
+    if (!refreshExpiresAt)
+        return null;
+    const msLeft = refreshExpiresAt - now;
+    if (msLeft > SIGN_IN_REMINDER_MS)
+        return null;
+    if (msLeft <= 0)
+        return {msLeft, ended: true, left: null};
+    const plural = (n, unit) => `in ${n} ${unit}${n === 1 ? '' : 's'}`;
+    const days = Math.floor(msLeft / (24 * 3600 * 1000));
+    const hours = Math.floor(msLeft / (3600 * 1000));
+    const left = days >= 1 ? plural(days, 'day')
+        : hours >= 1 ? plural(hours, 'hour')
+            : 'within the hour';
+    return {msLeft, ended: false, left};
 }
 
 // Forgets one profile's tokens (used by Disconnect, and when a profile is
