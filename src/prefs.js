@@ -13,7 +13,7 @@ import {
     DEFAULT_EXPIRES_IN, encoder, decoder,
 } from './lib/oauth.js';
 import {loadProfiles, saveProfiles, makeProfileId, labelForDirName, ensureProfiles} from './lib/profiles.js';
-import {getToken, setToken, clearToken} from './lib/tokenStore.js';
+import {getToken, setToken, clearToken, refreshDeadline} from './lib/tokenStore.js';
 import {PANEL_SELECTORS, migratePanelWindows} from './lib/usageModel.js';
 import {UI_PAGES} from './lib/uiStyle.js';
 import {buildUiStylePage} from './lib/uiStylePage.js';
@@ -667,10 +667,12 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
                         return;
                     }
                     const resp = JSON.parse(text);
+                    const now = Date.now();
                     setToken(settings, profile.id, {
                         accessToken: resp.access_token,
                         refreshToken: resp.refresh_token ?? '',
-                        expiresAt: Date.now() + (resp.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
+                        expiresAt: now + (resp.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
+                        refreshExpiresAt: refreshDeadline(resp, now),
                     });
                     // prefs is short-lived and may exit as soon as the window
                     // closes; force the token to disk rather than trusting the

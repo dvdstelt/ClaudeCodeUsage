@@ -2,7 +2,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Soup from 'gi://Soup';
 
-import {getToken, setToken, migrateLegacyToken} from './tokenStore.js';
+import {getToken, setToken, migrateLegacyToken, refreshDeadline} from './tokenStore.js';
 import {
     USAGE_URL, PROFILE_URL, TOKEN_URL, CLIENT_ID,
     BETA_HEADER, API_VERSION, DEFAULT_EXPIRES_IN,
@@ -172,6 +172,22 @@ export class UsageClient {
         this._session.timeout = 15;
         // Shared in-flight token resolution; see _validToken().
         this._tokenPromise = null;
+        // Which sign-in served the last token: 'claude-code' (the on-disk
+        // credentials) or 'in-app' (this profile's Connect), null before any.
+        this._tokenSource = null;
+    }
+
+    // True when the last token came from this profile's own Connect sign-in,
+    // the only one whose end the extension tracks and can renew.
+    get usingInAppSignIn() {
+        return this._tokenSource === 'in-app';
+    }
+
+    // When this profile's Connect sign-in stops working for good (ms), or 0
+    // when it is unknown or there is none. Read fresh from settings, since
+    // prefs writes a new sign-in there.
+    inAppSignInEnd() {
+        return Number(this._storedToken()?.refreshExpiresAt) || 0;
     }
 
     // Writes Claude Code's credentials back asynchronously (no synchronous file
@@ -268,7 +284,6 @@ export class UsageClient {
         return oauth.accessToken;
     }
 
-    // Refreshes the extension's own tokens, persisting them back to GSettings.
     // This profile's stored in-app tokens, migrating a pre-existing global
     // sign-in onto it the first time (so upgrading doesn't sign anyone out).
     _storedToken() {
@@ -286,15 +301,20 @@ export class UsageClient {
             : null;
     }
 
+    // Refreshes the extension's own tokens, persisting them back to GSettings.
+    // The sign-in's end comes along in every response; when one leaves it out,
+    // the stored end still holds, since renewing never moves it.
     async _refreshSettingsToken() {
         const stored = this._storedToken();
         if (!stored?.refreshToken)
             throw new UsageError('Not connected; sign in from extension settings');
         const data = await this._exchangeRefreshToken(stored.refreshToken);
+        const now = Date.now();
         setToken(this._settings, this._profileId, {
             accessToken: data.access_token,
             refreshToken: data.refresh_token || stored.refreshToken,
-            expiresAt: Date.now() + (data.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
+            expiresAt: now + (data.expires_in ?? DEFAULT_EXPIRES_IN) * 1000,
+            refreshExpiresAt: refreshDeadline(data, now, Number(stored.refreshExpiresAt) || 0),
         });
         return data.access_token;
     }
@@ -304,9 +324,11 @@ export class UsageClient {
         const stored = this._storedToken();
         if (!stored)
             throw new SignedOutError('Not signed in. Use Connect in this profile\u2019s settings, or sign in with Claude Code.');
-        if (stored.expiresAt && stored.expiresAt - Date.now() > REFRESH_SKEW_MS)
-            return stored.accessToken;
-        return this._refreshSettingsToken();
+        const token = stored.expiresAt && stored.expiresAt - Date.now() > REFRESH_SKEW_MS
+            ? stored.accessToken
+            : await this._refreshSettingsToken();
+        this._tokenSource = 'in-app';
+        return token;
     }
 
     // Returns a valid access token, refreshing (and persisting) if close to
@@ -333,8 +355,10 @@ export class UsageClient {
         if (root) {
             const oauth = root.claudeAiOauth;
             const expiresAt = Number(oauth.expiresAt) || 0;
-            if (expiresAt && expiresAt - Date.now() > REFRESH_SKEW_MS)
+            if (expiresAt && expiresAt - Date.now() > REFRESH_SKEW_MS) {
+                this._tokenSource = 'claude-code';
                 return oauth.accessToken;
+            }
             // An expired token with no refresh token can never be renewed:
             // a long-lived `claude setup-token` token, or a CLI login whose
             // credentials file Claude Desktop no longer keeps current. Asking
@@ -346,7 +370,9 @@ export class UsageClient {
             if (!oauth.refreshToken)
                 return this._settingsToken();
             try {
-                return await this._refreshFileToken(root);
+                const token = await this._refreshFileToken(root);
+                this._tokenSource = 'claude-code';
+                return token;
             } catch (e) {
                 // Claude Code's credentials are dead (e.g. its refresh token
                 // expired, which happens when the CLI is unused and only Claude
