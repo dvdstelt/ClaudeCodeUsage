@@ -365,9 +365,11 @@ class Meter {
         row.add_child(this._name);
         row.add_child(this._pct);
 
-        this._fillLayout = new FillLayout();
+        // The track owns its FillLayout. A layout manager has no destroy(),
+        // so the meter reaches it through the track and keeps no field for
+        // it that teardown would have to destroy.
         this._track = new St.Widget({
-            style_class: 'cu-track', layout_manager: this._fillLayout,
+            style_class: 'cu-track', layout_manager: new FillLayout(),
             x_expand: true, y_align: Clutter.ActorAlign.CENTER,
         });
         this._fill = new St.Widget({style_class: 'cu-fill cu-ok'});
@@ -410,7 +412,7 @@ class Meter {
     // (shownPace), and null (extra usage) shows none.
     setValue(pct, caption, level, left = false, pace = null) {
         this._pct.text = `${Math.round(pct)}%${left ? ' left' : ''}`;
-        this._fillLayout.setFraction(Math.max(0, Math.min(100, pct)) / 100);
+        this._track.layout_manager.setFraction(Math.max(0, Math.min(100, pct)) / 100);
         this._level = level;
         this._left = left;
         this._fill.style_class = `cu-fill ${levelClass(level)}`;
@@ -429,7 +431,7 @@ class Meter {
 
     setMuted() {
         this._pct.text = '—';
-        this._fillLayout.setFraction(0);
+        this._track.layout_manager.setFraction(0);
         this._pace.setPace(null);
         this._caption.visible = false;
         this._left = false;
@@ -455,7 +457,6 @@ class Meter {
         this._pace = null;
         this._track = null;
         this._bar = null;
-        this._fillLayout = null;
         this.root = null;
     }
 }
