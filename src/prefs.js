@@ -13,7 +13,7 @@ import {
     DEFAULT_EXPIRES_IN, encoder, decoder,
 } from './lib/oauth.js';
 import {loadProfiles, saveProfiles, makeProfileId, labelForDirName, ensureProfiles} from './lib/profiles.js';
-import {getToken, setToken, clearToken, refreshDeadline} from './lib/tokenStore.js';
+import {getToken, setToken, clearToken, refreshDeadline, SIGN_IN_REMINDER_MS} from './lib/tokenStore.js';
 import {PANEL_SELECTORS, migratePanelWindows} from './lib/usageModel.js';
 import {UI_PAGES} from './lib/uiStyle.js';
 import {buildUiStylePage} from './lib/uiStylePage.js';
@@ -546,6 +546,25 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             statusLabel.set_css_classes(good ? ['success'] : ['dim-label']);
         };
 
+        // The in-app sign-in's state with the day it stops working, which
+        // only a new Connect moves. A sign-in made before the extension kept
+        // that day learns it at its next renewal; until then it is plain
+        // "Connected".
+        const showConnected = () => {
+            const end = Number(getToken(settings, profile.id)?.refreshExpiresAt) || 0;
+            const now = Date.now();
+            if (end && end <= now) {
+                statusLabel.set_label('Ended, connect again');
+                statusLabel.set_css_classes(['error']);
+            } else if (end) {
+                const day = GLib.DateTime.new_from_unix_local(Math.floor(end / 1000)).format('%a %-d %b');
+                statusLabel.set_label(`Connected until ${day}`);
+                statusLabel.set_css_classes([end - now <= SIGN_IN_REMINDER_MS ? 'warning' : 'success']);
+            } else {
+                setStatus('Connected', true);
+            }
+        };
+
         const connectRow = new Adw.ActionRow({
             title: 'Connect this profile',
             subtitle: 'Opens your browser to authorize this account.',
@@ -576,7 +595,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         // rather than implying the user still has to sign in here.
         const refreshStatus = async () => {
             if (hasInApp()) {
-                setStatus('Connected', true);
+                showConnected();
                 disconnectRow.set_visible(true);
             } else if (await claudeCodeCredentialsAvailable(profile.configDir)) {
                 setStatus('Using Claude Code', true);
@@ -679,7 +698,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
                     // backend's async flush, or a sign-in done just before
                     // closing is silently lost.
                     Gio.Settings.sync();
-                    setStatus('Connected', true);
+                    showConnected();
                     codeRow.set_visible(false);
                     disconnectRow.set_visible(true);
                     codeVerifier = null;
