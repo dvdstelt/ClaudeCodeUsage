@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Connect no longer needs a pasted code. After you authorize, the browser comes back to a small server on `localhost`, as Claude Code does. For a browser that cannot reach `localhost`, **Use a code** keeps the old flow.
 
+## 1.6.2 - 2026-12-02
+
+### Fixed
+- The review check of extensions.gnome.org flagged 1.6.1 (EGO-L-002): each bar in the dropdown kept its layout manager in a field with no matching `destroy()`. A layout manager has no `destroy()`, so the bar now reaches it through its track. The bars look and work as before.
+
 ## 1.6.1 - 2026-12-01
 
 Thanks to @npkhang99 for the fixes to the dropdown's bars and plan pill (#32), and to @nazimaraz for the fix for expired tokens with no refresh token (#35).
