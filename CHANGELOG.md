@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- A warning before a Connect sign-in stops working. Anthropic ends a Connect sign-in on a fixed date, about four weeks after you connect, and the automatic refresh does not change that date. Before, the profile showed "Session expired" on that day with no warning. Now the popup shows the date in the last three days, and the preferences window shows it next to "Connected". After that date, the popup says "Sign-in ended on" the date instead of "Session expired".
+
+### Changed
+- Connect no longer needs a pasted code. After you authorize, the browser comes back to a small server on `localhost`, as Claude Code does. For a browser that cannot reach `localhost`, **Use a code** keeps the old flow.
+
 ## 1.6.2 - 2026-12-02
 
 ### Fixed

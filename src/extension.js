@@ -16,6 +16,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {UsageClient, UsageError, SignedOutError, defaultConfigDir} from './lib/usageClient.js';
 import {loadProfiles, ensureProfiles} from './lib/profiles.js';
+import {signInReminder} from './lib/tokenStore.js';
 import {
     normalizeWindows, normalizeSpend, selectPanelWindows, groupPanelWindows, windowTag, tierIconName,
     migratePanelWindows, shownPercent, pacePercent, shownPace,
@@ -221,6 +222,11 @@ function profileChip(label) {
     if (words.length >= 2)
         return (words[0][0] + words[1][0]).toUpperCase();
     return (label ?? '').slice(0, 2).toUpperCase() || '?';
+}
+
+// When a sign-in ends, in local time: "Sun 13 Dec, 09:53".
+function signInEndText(ms) {
+    return GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000)).format('%a %-d %b, %H:%M');
 }
 
 function relativeReset(iso) {
@@ -1015,13 +1021,22 @@ class ProfileView {
         this._extra = wrapLabel(new St.Label({text: '', style_class: 'cu-extra'}));
         this._section.add_child(this._extra);
 
+        // The Connect sign-in's coming end (see _renderSignIn), styled like an
+        // extra-usage line at the warn level.
+        this._signIn = wrapLabel(new St.Label({text: '', style_class: 'cu-extra cu-warn'}));
+        this._signIn.visible = false;
+        this._section.add_child(this._signIn);
+
         this._error = wrapLabel(new St.Label({text: '', style_class: 'cu-error'}));
         this._error.visible = false;
         this._section.add_child(this._error);
-        // The state class each of the two lines carries (a spend level, "dim"
-        // for a signed-out note), which its inline style depends on.
-        this._extraState = null;
-        this._errorState = null;
+        // Each line's style class and the state class it carries (a spend
+        // level, "dim" for a signed-out note), which its inline style depends on.
+        this._lineStates = new Map([
+            [this._extra, ['extra', null]],
+            [this._signIn, ['extra', 'warn']],
+            [this._error, ['error', null]],
+        ]);
 
         sectionsBox.add_child(this._section);
     }
@@ -1065,8 +1080,8 @@ class ProfileView {
         for (const meter of this._meters.values())
             meter.applyStyle(style);
         this._spendMeter?.applyStyle(style);
-        this._setLineState(this._extra, 'extra', this._extraState);
-        this._setLineState(this._error, 'error', this._errorState);
+        for (const [label, [cls, state]] of this._lineStates)
+            this._setLineState(label, cls, state);
         applyInline(this._panelBlock, style, 'panel-block');
         if (this._chip)
             applyInline(this._chip, style, 'panel-chip');
@@ -1081,13 +1096,10 @@ class ProfileView {
             group.applyStyle(style);
     }
 
-    // The state class of the extra-usage or error line (null: none), with the
-    // inline style that goes with it.
+    // The state class of the extra-usage, sign-in or error line (null: none),
+    // with the inline style that goes with it.
     _setLineState(label, cls, state) {
-        if (cls === 'extra')
-            this._extraState = state;
-        else
-            this._errorState = state;
+        this._lineStates.set(label, [cls, state]);
         label.style_class = state ? `cu-${cls} cu-${state}` : `cu-${cls}`;
         applyInline(label, this._style, cls, state);
     }
@@ -1202,10 +1214,26 @@ class ProfileView {
         }
 
         this._renderSpend(usage);
+        this._renderSignIn();
 
         // Before renderPanel: it keeps the '!' for as long as this says 'error'.
         this.lastResult = 'ok';
         this.renderPanel();
+    }
+
+    // Says when this profile's Connect sign-in stops working, during its last
+    // days (see signInReminder). Renewing never moves that moment, so only a
+    // new Connect does; a Claude Code sign-in is renewed by Claude Code and
+    // gets no line.
+    _renderSignIn() {
+        const end = this._client.usingInAppSignIn ? this._client.inAppSignInEnd() : 0;
+        const reminder = signInReminder(end, Date.now());
+        this._signIn.visible = reminder !== null;
+        if (!reminder)
+            return;
+        this._signIn.text = reminder.ended
+            ? `Sign-in ended on ${signInEndText(end)}. Reconnect in Settings.`
+            : `Sign-in ends ${reminder.left} (${signInEndText(end)}). Reconnect in Settings.`;
     }
 
     // Renders the "extra usage" block from the normalised spend block (the
@@ -1449,7 +1477,12 @@ class ProfileView {
         this.lastResult = 'error';
         this.renderPanel();
         let msg;
-        if (e instanceof UsageError && e.status === 401)
+        const signInEnd = this._client.inAppSignInEnd();
+        if (e instanceof UsageError && e.status === 401 && signInEnd && signInEnd <= Date.now()) {
+            // Says the same as the reminder line would, so show it once.
+            msg = `Sign-in ended on ${signInEndText(signInEnd)}. Reconnect in Settings.`;
+            this._signIn.visible = false;
+        } else if (e instanceof UsageError && e.status === 401)
             msg = 'Session expired. Sign in via Claude Code or Settings.';
         else if (e instanceof UsageError && e.status === 403)
             // The API refuses to serve usage for this account: typically no
@@ -1482,6 +1515,7 @@ class ProfileView {
         this._subtitle.text = 'Signed out';
         this._clearTier();
         this._extra.visible = false;
+        this._signIn.visible = false;
 
         // Not a failure: the subtitle and note already say "signed out".
         this.lastResult = 'signed-out';
@@ -1528,6 +1562,9 @@ class ProfileView {
         this._pill?.destroy();
         this._header?.destroy();
         this._metersBox?.destroy();
+        this._extra?.destroy();
+        this._signIn?.destroy();
+        this._error?.destroy();
         this._section?.destroy();
 
         this._gaugesBox = null;
@@ -1543,6 +1580,10 @@ class ProfileView {
         this._pill = null;
         this._header = null;
         this._metersBox = null;
+        this._extra = null;
+        this._signIn = null;
+        this._error = null;
+        this._lineStates = null;
         this._section = null;
         this._meterBindings = [];
         this._windows = [];
