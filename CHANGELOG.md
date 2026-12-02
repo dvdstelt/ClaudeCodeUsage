@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A warning before a Connect sign-in stops working. Anthropic ends a Connect sign-in on a fixed date, about four weeks after you connect, and the automatic refresh does not change that date. Before, the profile showed "Session expired" on that day with no warning. Now the popup shows the date in the last three days, and the preferences window shows it next to "Connected". After that date, the popup says "Sign-in ended on" the date instead of "Session expired".
+- A per-profile "Usage file" setting: a local JSON file in the shape of the usage API response that the profile shows instead of asking the API. Such a profile needs no sign-in, so it works for accounts that only have a long-lived token from `claude setup-token` (which the usage API refuses for lack of the `user:profile` scope), for example when a proxy or a script writes one file per account. A top-level `fetched_at` older than 30 minutes, or a file without usage windows, shows as an error instead of old numbers. `tools/poll.js --usage-file PATH` checks such a file from the command line.
 
 ### Changed
 - Connect no longer needs a pasted code. After you authorize, the browser comes back to a small server on `localhost`, as Claude Code does. For a browser that cannot reach `localhost`, **Use a code** keeps the old flow.

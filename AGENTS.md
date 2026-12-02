@@ -272,6 +272,12 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `grant_type=refresh_token` and the public Claude Code `client_id`.
 - Sign-in end: every token response (refresh and code exchange) carries `refresh_token_expires_in`, the seconds until the refresh token stops working, and with it the whole sign-in. Renewing does not move that moment. On 2026-12-02 it fell about 27 days after Connect, and earlier Connect sign-ins ended after about 30 days. Claude Code stores the same value as `refreshTokenExpiresAt`. The response also carries `token_uuid`, `organization` and `account`, which the extension does not use.
 - Connect: `https://claude.ai/oauth/authorize` with PKCE and a loopback `redirect_uri` of `http://localhost:<port>/callback`, the redirect Claude Code uses with the same client id. The paste fallback uses `https://console.anthropic.com/oauth/code/callback`, which shows the code to paste. The code exchange must repeat the `redirect_uri` of its authorize request.
+- Usage file (optional, per profile): a profile's `usageFile` replaces the
+  usage API with a local JSON file of the same shape, read with
+  `load_contents_async`. Such a profile skips tokens and the profile fetch
+  entirely. `usageFileProblem()` in `usageModel.js` rejects a file whose
+  optional top-level `fetched_at` is older than 30 minutes or that holds no
+  windows.
 
 These are undocumented internal endpoints and may change without notice.
 

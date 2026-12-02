@@ -917,7 +917,10 @@ class ProfileView {
     constructor(profile, settings, panelBox, sectionsBox, showChip, isFirst, allowSharedToken, path) {
         this.profile = profile;
         this._settings = settings;
-        this._client = new UsageClient({configDir: profile.configDir, settings, allowSharedToken, profileId: profile.id});
+        this._client = new UsageClient({
+            configDir: profile.configDir, usageFile: profile.usageFile,
+            settings, allowSharedToken, profileId: profile.id,
+        });
         this._lastUsage = null;
         // Outcome of this profile's last refresh ('ok' | 'error' | 'signed-out'),
         // read by the indicator for the shared "Updated …" line.

@@ -8,6 +8,7 @@ import {
     BETA_HEADER, API_VERSION, DEFAULT_EXPIRES_IN,
     encoder, decoder,
 } from './oauth.js';
+import {usageFileProblem} from './usageModel.js';
 
 // Refresh when the token expires within this many milliseconds.
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
@@ -20,6 +21,18 @@ export function defaultConfigDir() {
 
 function credentialsPath(configDir) {
     return GLib.build_filenamev([configDir, '.credentials.json']);
+}
+
+// "~/x" -> "$HOME/x", so a usage file can be entered the way people type
+// paths. Anything else is returned unchanged; empty input gives null.
+export function expandHome(path) {
+    if (!path)
+        return null;
+    if (path === '~')
+        return GLib.get_home_dir();
+    if (path.startsWith('~/'))
+        return GLib.build_filenamev([GLib.get_home_dir(), path.slice(2)]);
+    return path;
 }
 
 // Looks for ~/.claude and any sibling ~/.claude-* directory that holds a
@@ -161,8 +174,15 @@ export class UsageClient {
     // allowSharedToken no longer gates everyday use — tokens are per profile —
     // and only decides which single profile may claim a pre-per-profile sign-in
     // when migrating it (see _storedToken).
-    constructor({configDir = defaultConfigDir(), settings = null, allowSharedToken = true, profileId = null} = {}) {
+    //
+    // usageFile, when set, replaces the API as the source of usage: a local
+    // JSON file in the usage endpoint's shape, written by something else (for
+    // example a proxy that already sees every account's rate-limit headers).
+    // Such a profile never signs in, refreshes, or fetches its profile, so it
+    // also works for accounts that only have a long-lived inference token.
+    constructor({configDir = defaultConfigDir(), usageFile = null, settings = null, allowSharedToken = true, profileId = null} = {}) {
         this._configDir = configDir;
+        this._usageFile = expandHome(usageFile);
         this._settings = settings;
         this._allowSharedToken = allowSharedToken;
         // Which profile's in-app sign-in to use. Each profile signs in to its
@@ -388,12 +408,51 @@ export class UsageClient {
         return this._settingsToken();
     }
 
+    // Reads usage from the profile's usage file (async, like all shell file
+    // IO). Rejects with a UsageError whose message the panel can show as is;
+    // a cancellation is passed through untouched so teardown stays silent.
+    async _readUsageFile(cancellable) {
+        let bytes;
+        try {
+            bytes = await new Promise((resolve, reject) => {
+                Gio.File.new_for_path(this._usageFile).load_contents_async(cancellable, (f, res) => {
+                    try {
+                        const [ok, data] = f.load_contents_finish(res);
+                        resolve(ok ? data : null);
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+            });
+        } catch (e) {
+            if (e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                throw e;
+            throw new UsageError(`Cannot read usage file ${this._usageFile}`, {body: e.message ?? ''});
+        }
+        let usage;
+        try {
+            usage = JSON.parse(decoder.decode(bytes ?? new Uint8Array()));
+        } catch {
+            throw new UsageError(`Usage file ${this._usageFile} is not valid JSON`);
+        }
+        const problem = usageFileProblem(usage);
+        if (problem)
+            throw new UsageError(problem);
+        return usage;
+    }
+
     async fetchUsage(cancellable = null) {
+        if (this._usageFile)
+            return this._readUsageFile(cancellable);
         const token = await this._validToken();
         return this._request('GET', USAGE_URL, {token, cancellable});
     }
 
+    // Resolves to null for a usage-file profile: there is no token to ask the
+    // profile endpoint with, and the panel treats a missing profile as normal.
     async fetchProfile(cancellable = null) {
+        if (this._usageFile)
+            return null;
         const token = await this._validToken();
         return this._request('GET', PROFILE_URL, {token, cancellable});
     }

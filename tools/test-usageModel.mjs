@@ -7,6 +7,7 @@ import {
     normalizeWindows, normalizeSpend, apiSeverityLevel, limitLabel, limitKey,
     selectPanelWindows, windowTag, migratePanelWindows, groupPanelWindows, tierIconName,
     shownPercent, pacePercent, shownPace, PANEL_SELECTORS, TIER_ICONS,
+    usageFileProblem, USAGE_FILE_MAX_AGE_MS,
 } from '../src/lib/usageModel.js';
 
 let passed = 0;
@@ -368,6 +369,35 @@ test('shownPace: the line is where the fill would be, with usage left shown too'
     // of it when the bar shows the share left.
     assert.ok(shownPercent(60, false) > shownPace(40, false));
     assert.ok(shownPercent(60, true) < shownPace(40, true));
+});
+
+// --- usage file (a profile's local JSON instead of the API) ---
+test('usageFileProblem accepts a fresh file with windows', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const doc = {
+        fetched_at: '2026-12-01T11:55:00Z',
+        limits: [
+            {kind: 'weekly_all', group: 'weekly', percent: 12, severity: 'normal', resets_at: '2026-12-04T09:00:00Z'},
+            {kind: 'weekly_scoped', group: 'weekly', percent: 40, severity: 'normal', resets_at: '2026-12-04T09:00:00Z',
+                scope: {model: {display_name: 'Fable'}}},
+        ],
+    };
+    assert.equal(usageFileProblem(doc, now), null);
+    // Without fetched_at there is nothing to judge the age by: accepted.
+    assert.equal(usageFileProblem({limits: doc.limits}, now), null);
+});
+
+test('usageFileProblem rejects a stale file, an empty one, and non-objects', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const limits = [{kind: 'session', group: 'session', percent: 5, resets_at: '2026-12-01T15:00:00Z'}];
+    const stale = usageFileProblem({fetched_at: '2026-12-01T11:00:00Z', limits}, now);
+    assert.match(stale, /stale \(last updated 60 min ago\)/);
+    // Exactly at the limit is still fine; one minute later is not.
+    const edge = new Date(now - USAGE_FILE_MAX_AGE_MS).toISOString();
+    assert.equal(usageFileProblem({fetched_at: edge, limits}, now), null);
+    assert.match(usageFileProblem({fetched_at: '2026-12-01T12:00:00Z', limits: [], stale: true}, now), /no usage windows/);
+    assert.match(usageFileProblem([], now), /usage object/);
+    assert.match(usageFileProblem(null, now), /usage object/);
 });
 
 console.log(`\n${passed} tests passed`);

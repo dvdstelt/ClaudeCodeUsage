@@ -327,6 +327,30 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             folderRow.add_suffix(changeBtn);
             row.add_row(folderRow);
 
+            // Optional local JSON file in the usage endpoint's shape. When set,
+            // the profile shows that file instead of asking the API, so it
+            // needs no sign-in (e.g. for accounts behind a proxy that writes
+            // one such file per account). Empty means "use the API".
+            const fileRow = new Adw.EntryRow({
+                title: 'Usage file (optional, replaces the API)',
+                text: profile.usageFile ?? '',
+                show_apply_button: true,
+            });
+            fileRow.set_tooltip_text('Path to a JSON file in the shape of the usage API response, e.g. ~/.cache/quota/accounts/work.json. Leave empty to use the API.');
+            fileRow.connect('apply', () => {
+                const profiles = loadProfiles(settings);
+                const p = profiles.find(x => x.id === profile.id);
+                if (!p)
+                    return;
+                const path = fileRow.get_text().trim();
+                if (path)
+                    p.usageFile = path;
+                else
+                    delete p.usageFile;
+                persist(profiles);
+            });
+            row.add_row(fileRow);
+
             this._addSignInRows(row, settings, profile, window);
 
             if (!canRemove)

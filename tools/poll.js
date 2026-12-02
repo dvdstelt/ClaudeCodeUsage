@@ -3,6 +3,7 @@
 //   gjs -m tools/poll.js                    (uses ~/.claude)
 //   gjs -m tools/poll.js ~/.claude-work      (a second Claude Code profile)
 import GLib from 'gi://GLib';
+import System from 'system';
 import {UsageClient, defaultConfigDir} from '../src/lib/usageClient.js';
 import {normalizeWindows, normalizeSpend} from '../src/lib/usageModel.js';
 
@@ -20,19 +21,34 @@ function resolveConfigDir(arg) {
     return GLib.build_filenamev([GLib.get_current_dir(), arg]);
 }
 
-const configDir = resolveConfigDir(typeof ARGV !== 'undefined' ? ARGV[0] : undefined);
+// `--usage-file PATH` reads usage from a local file instead of the API, the
+// same way a profile with a usage file does; an optional config dir follows.
+const args = typeof ARGV !== 'undefined' ? [...ARGV] : [];
+let usageFile = null;
+const fileFlag = args.indexOf('--usage-file');
+if (fileFlag !== -1) {
+    usageFile = resolveConfigDir(args[fileFlag + 1]);
+    args.splice(fileFlag, 2);
+}
+const configDir = resolveConfigDir(args[0]);
 
 async function run() {
-    const client = new UsageClient({configDir});
+    const client = new UsageClient({configDir, usageFile});
 
     print('config dir:', configDir);
+    if (usageFile)
+        print('usage file:', usageFile);
     print('tier (from disk):', JSON.stringify(await client.tierFromDisk()));
 
     const profile = await client.fetchProfile();
     print('\nprofile:');
-    print('  max:', profile.account?.has_claude_max, '| pro:', profile.account?.has_claude_pro);
-    print('  org type:', profile.organization?.organization_type);
-    print('  rate tier:', profile.organization?.rate_limit_tier);
+    if (profile) {
+        print('  max:', profile.account?.has_claude_max, '| pro:', profile.account?.has_claude_pro);
+        print('  org type:', profile.organization?.organization_type);
+        print('  rate tier:', profile.organization?.rate_limit_tier);
+    } else {
+        print('  (none: usage comes from a file)');
+    }
 
     const usage = await client.fetchUsage();
 
@@ -55,13 +71,18 @@ async function run() {
     }
 }
 
+// Exit only after the main loop has stopped: calling System.exit() from a
+// promise callback while the loop is still running hangs instead of exiting.
+let exitCode = 0;
 run()
     .catch(e => {
         printerr('ERROR:', e.message);
         if (e.body)
             printerr('BODY:', e.body);
-        imports.system.exit(1);
+        exitCode = 1;
     })
     .finally(() => loop.quit());
 
 loop.run();
+if (exitCode)
+    System.exit(exitCode);

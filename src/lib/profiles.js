@@ -1,4 +1,5 @@
-// Profile list management: each profile is {id, label, configDir}, persisted
+// Profile list management: each profile is {id, label, configDir}, plus an
+// optional usageFile (a local JSON file to show instead of the API), persisted
 // as a JSON string in the "profiles" GSettings key (an array of small objects
 // doesn't map cleanly onto a GVariant type, so JSON keeps this file and prefs
 // simple). Kept free of `resource:///org/gnome/shell` imports so it stays
