@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-03
+
+Thanks to @ToS0 for reading usage from a local file per profile (#36).
+
 ### Added
 - A warning before a Connect sign-in stops working. Anthropic ends a Connect sign-in on a fixed date, about four weeks after you connect, and the automatic refresh does not change that date. Before, the profile showed "Session expired" on that day with no warning. Now the popup shows the date in the last three days, and the preferences window shows it next to "Connected". After that date, the popup says "Sign-in ended on" the date instead of "Session expired".
 - A usage file per profile: a local JSON file in the shape of the usage API response that the profile shows instead of asking the API. Such a profile needs no sign-in, so it works for accounts that only have a long-lived token from `claude setup-token` (which the usage API refuses for lack of the `user:profile` scope), for example when a proxy or a script writes one file per account. It is set by hand with dconf (see the README), and the profile's sign-in row in the preferences then names the file instead of offering Connect. A file without usage windows, or one whose top-level `fetched_at` (or, without one, its modification time) is more than 30 minutes old, shows as an error instead of old numbers. `tools/poll.js --usage-file PATH` checks such a file from the command line.
