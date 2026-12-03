@@ -323,12 +323,13 @@ checks these mechanically. Getting them wrong fails review, so:
   child widget (leaf-first, then the container) rather than relying on the
   parent to cascade — the analyser matches each `this._x = new St.…` against a
   corresponding `this._x.destroy()` and cannot infer cascading (EGO-L-002).
+- **Keep layout managers out of `this._x` fields.** The analyser matches every `this._x = new …`, not only widgets, so it flagged `this._fillLayout = new FillLayout()` on 1.6.1 (EGO-L-002). A `Clutter.LayoutManager` has no `destroy()`, so a destroy call cannot fix that. Pass it inline (`layout_manager: new FillLayout()`) and reach it through its actor (`this._track.layout_manager`). The actor owns it and frees it.
 - **Null the references afterwards** (`this._x = null`), and null the indicator
   in `disable()` (EGO-L-005). Prefer this over a `this._destroyed` flag; guard
   late async callbacks with a `Gio.Cancellable` that teardown cancels.
 
 Helper classes that own widgets (`Meter`, `PanelBar`) therefore each expose a
-`destroy()` that follows all three rules; call it from the indicator's
+`destroy()` that follows these rules; call it from the indicator's
 `destroy()`.
 
 ## Install (development)
