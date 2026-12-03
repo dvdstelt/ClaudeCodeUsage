@@ -1,4 +1,6 @@
-// Profile list management: each profile is {id, label, configDir}, persisted
+// Profile list management: each profile is {id, label, configDir}, plus an
+// optional usageFile (a local JSON file to show instead of the API, set by
+// hand with dconf; prefs has no field for it but keeps it), persisted
 // as a JSON string in the "profiles" GSettings key (an array of small objects
 // doesn't map cleanly onto a GVariant type, so JSON keeps this file and prefs
 // simple). Kept free of `resource:///org/gnome/shell` imports so it stays
@@ -13,9 +15,25 @@ export function loadProfiles(settings) {
     } catch {
         list = [];
     }
-    return Array.isArray(list)
-        ? list.filter(p => p && typeof p.configDir === 'string' && p.configDir)
-        : [];
+    if (!Array.isArray(list))
+        return [];
+    return list
+        .filter(p => p && typeof p.configDir === 'string' && p.configDir)
+        .map(cleanUsageFile);
+}
+
+// A usageFile is only ever set by hand, so it may hold anything. Anything but
+// a non-empty string is dropped as if it were not set: that profile then uses
+// the API, and one bad value cannot stop the other profiles from loading.
+function cleanUsageFile(profile) {
+    if (!('usageFile' in profile))
+        return profile;
+    const path = typeof profile.usageFile === 'string' ? profile.usageFile.trim() : '';
+    if (path)
+        profile.usageFile = path;
+    else
+        delete profile.usageFile;
+    return profile;
 }
 
 export function saveProfiles(settings, profiles) {

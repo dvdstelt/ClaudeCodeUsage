@@ -99,6 +99,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   - Connect: opens the browser with a loopback redirect and waits for the code on a local server (`lib/oauthCallback.js`), so nothing is pasted.
   - "Use a code" (shown while the browser is out): the fallback with the manual redirect, which shows a field for the pasted code.
   - Disconnect.
+  - A profile with a `usageFile` needs none of this: its status line says "Not needed" with "Reads <path>" under it, Connect is hidden, and Disconnect shows only while an old in-app sign-in is still stored. There is no field for `usageFile`; it is set by hand with dconf, and prefs keeps it when it saves the list.
 - `src/schemas/` — GSettings schema (`org.gnome.shell.extensions.claude-usage`).
   Keys: `show-icon`/`show-percentage`/`show-tier` (label)/`show-tier-icon`/`show-reset` (bool),
   `show-remaining` (bool, show 100% minus usage, for the windows and the
@@ -118,7 +119,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   indicator sits in that box; applied live by re-registering it in `_place()`),
   `toggle-menu` (`as`, keyboard shortcut that opens the popup; empty = unbound,
   registered with `Main.wm.addKeybinding` like the shell's own panel menus),
-  `profiles` (JSON string, array of `{id, label, configDir}`),
+  `profiles` (JSON string, array of `{id, label, configDir}`, each with an
+  optional `usageFile` set by hand with dconf),
   `profile-tokens` (JSON string, profile id -> in-app tokens),
   `show-profile-chip` (bool),
   `ui-style` (JSON string, id -> value for each "Shared UI" / "Top-Bar UI" / "Popup UI"
@@ -144,7 +146,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   (JSON in the `profiles` GSettings key) and `ensureProfiles` (seeds the list
   from `discoverConfigDirs()` once, gated by `profiles-initialized`). Kept
   shell-import-free like `usageClient.js` so prefs and plain `gjs` can use it
-  too.
+  too. `loadProfiles` drops a `usageFile` that is not a non-empty string and trims one that is, since the field is edited by hand and a bad value would otherwise stop `_buildProfileViews` halfway.
 - `src/lib/tokenStore.js` — per-profile in-app OAuth tokens, kept as a JSON
   object in the `profile-tokens` GSettings key keyed by profile id. Each
   profile signs in to its own Claude account; `migrateLegacyToken()` moves a
@@ -272,6 +274,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `grant_type=refresh_token` and the public Claude Code `client_id`.
 - Sign-in end: every token response (refresh and code exchange) carries `refresh_token_expires_in`, the seconds until the refresh token stops working, and with it the whole sign-in. Renewing does not move that moment. On 2026-12-02 it fell about 27 days after Connect, and earlier Connect sign-ins ended after about 30 days. Claude Code stores the same value as `refreshTokenExpiresAt`. The response also carries `token_uuid`, `organization` and `account`, which the extension does not use.
 - Connect: `https://claude.ai/oauth/authorize` with PKCE and a loopback `redirect_uri` of `http://localhost:<port>/callback`, the redirect Claude Code uses with the same client id. The paste fallback uses `https://console.anthropic.com/oauth/code/callback`, which shows the code to paste. The code exchange must repeat the `redirect_uri` of its authorize request.
+- Usage file (optional, per profile): a profile's `usageFile` replaces the usage API with a local JSON file of the same shape, read with `load_contents_async`, plus its modification time from `query_info_async`. Such a profile skips tokens and the profile fetch entirely. `usageFileProblem()` in `usageModel.js` rejects a file that holds no windows, or whose top-level `fetched_at` (optional, ISO 8601), or without a valid one its modification time, is more than 30 minutes old. prefs has no field for it: the README shows how to set it with dconf, and the panel picks up such a change through `changed::profiles`.
 
 These are undocumented internal endpoints and may change without notice.
 
