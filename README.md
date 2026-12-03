@@ -157,6 +157,7 @@ Built by [@dvdstelt](https://github.com/dvdstelt), with thanks to everyone who h
 - [@npkhang99](https://github.com/npkhang99) - the "Show usage left" option, popup bars that stay full width after a refresh while the popup is closed, and a plan pill that reads on light themes.
 - [@rafi0x](https://github.com/rafi0x) - multiple profiles
 - [@shiznatix](https://github.com/shiznatix) - several usage windows side by side in the panel, the dividers and the subscription tier icon, and the "Shared UI", "Top-Bar UI" and "Popup UI" tabs that make every size, color and font in the panel and the popup configurable.
+- [@ToS0](https://github.com/ToS0) - reading a profile's usage from a local file, so accounts behind a proxy show up in the panel without a sign-in on this machine.
 - [@zeroSteiner](https://github.com/zeroSteiner) - a usage bar for pooled and enterprise accounts that get no rate-limit windows, fed by their extra-usage spend.
 
 Pull requests are welcome. See `AGENTS.md` for the layout and conventions, and the [changelog](CHANGELOG.md) for what has landed so far.
