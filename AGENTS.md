@@ -100,6 +100,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   - "Use a code" (shown while the browser is out): the fallback with the manual redirect, which shows a field for the pasted code.
   - Disconnect.
   - A profile with a `usageFile` needs none of this: its status line says "Not needed" with "Reads <path>" under it, Connect is hidden, and Disconnect shows only while an old in-app sign-in is still stored. There is no field for `usageFile`; it is set by hand with dconf, and prefs keeps it when it saves the list.
+  - A wait for the browser ends with its row. A new Connect, "Use a code", Disconnect and closing the window call `stop()` on it, and `_addSignInRows` returns a function that does the same and disconnects its `close-request` handler. `rerender()` calls it for every row before it drops them, since renaming, adding or removing a profile or changing its folder builds every row again. Without that a dropped row keeps its localhost server and its timeout until the window closes. `tools/test-prefsSignIn.js` covers all of these.
 - `src/schemas/` — GSettings schema (`org.gnome.shell.extensions.claude-usage`).
   Keys: `show-icon`/`show-percentage`/`show-tier` (label)/`show-tier-icon`/`show-reset` (bool),
   `show-remaining` (bool, show 100% minus usage, for the windows and the
@@ -247,6 +248,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
 - `tools/test-tokenStore.mjs`: pure-`node` tests for `tokenStore.js`: `node tools/test-tokenStore.mjs`.
 - `tools/test-usageClient.js`: `UsageClient` token handling with the token endpoint stubbed (no network): `gjs -m tools/test-usageClient.js`.
 - `tools/test-oauthCallback.js`: the loopback callback server, with requests to 127.0.0.1 and ::1: `gjs -m tools/test-oauthCallback.js`.
+- `tools/test-prefsSignIn.js`: the real profile rows of prefs.js against in-memory settings, with a stand-in for the shell's `ExtensionPreferences` registered at its resource path and the browser launch replaced; checks that each way a Connect wait ends removes its timeout and closes its port (needs a display and a compiled schema): `gjs -m tools/test-prefsSignIn.js`.
 - `tools/compile-schemas.sh` — recompiles the GSettings schema for a
   development install, and fails loudly if a key in the XML is missing from the
   result. A no-op when the compiled file is already current.
