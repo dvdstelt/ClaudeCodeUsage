@@ -279,7 +279,12 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         page.add(group);
 
         let rows = [];
+        // One per profile row: ends that row's sign-in in progress.
+        let stopSignIns = [];
         const rerender = () => {
+            for (const stop of stopSignIns)
+                stop();
+            stopSignIns = [];
             for (const row of rows)
                 group.remove(row);
             // Profile rows first, "Add profile" always last. Removal is only
@@ -327,7 +332,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             folderRow.add_suffix(changeBtn);
             row.add_row(folderRow);
 
-            this._addSignInRows(row, settings, profile, window);
+            stopSignIns.push(this._addSignInRows(row, settings, profile, window));
 
             if (!canRemove)
                 return row;
@@ -535,7 +540,8 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
     // itself), a fallback that pastes the code instead, and Disconnect. Each
     // profile signs in to its own Claude account, so the tokens are stored per
     // profile id rather than as one shared credential. A profile with a usage
-    // file needs no sign-in: its status line names the file instead.
+    // file needs no sign-in: its status line names the file instead. Returns a
+    // function that ends a sign-in in progress, for when the rows are dropped.
     _addSignInRows(expander, settings, profile, window) {
         const hasInApp = () => getToken(settings, profile.id) !== null;
 
@@ -646,7 +652,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             flow = null;
         };
         // Stop listening on localhost when the window goes away.
-        window?.connect('close-request', () => {
+        const closeRequestId = window?.connect('close-request', () => {
             cancelFlow();
             return false;
         });
@@ -810,5 +816,14 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             pasteRow.set_visible(false);
             refreshStatus();
         });
+
+        // A rebuilt profile list drops these rows, and a wait in progress
+        // would otherwise keep its localhost server and timeout until the
+        // window closes.
+        return () => {
+            cancelFlow();
+            if (closeRequestId)
+                window.disconnect(closeRequestId);
+        };
     }
 }

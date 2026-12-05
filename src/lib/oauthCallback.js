@@ -14,7 +14,7 @@ import Soup from 'gi://Soup';
 const DEFAULT_TIMEOUT_SECONDS = 10 * 60;
 
 // The rejection when the wait is stopped on purpose (a new Connect, Disconnect,
-// a pasted code, the window closing). Callers ignore it.
+// a pasted code, a rebuilt profile list, the window closing). Callers ignore it.
 export class CallbackCancelled extends Error {
     constructor() {
         super('Sign-in cancelled');
