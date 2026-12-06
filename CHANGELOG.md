@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- Last known values. When a refresh fails, whatever the reason (the API refuses or cannot be reached, a usage file is empty or out of date), the profile keeps its last good values in their usual colors, faded, and the line under them says since when they stand and why there is nothing newer, for example `As of 12:27 · Rate limited by Claude; will retry shortly.` Before, a failed refresh replaced the numbers with an error and every gauge read `!` (only a rate limit while numbers were on screen stayed silent). The values are kept on disk per profile, so they are there right after logging in too, and signing out removes them. **Old values** under **Shared UI** sets how far they fade.
+
+### Changed
+- A window whose reset has passed reads 0 % with no reset time, the way the API reports a window nobody has used yet. Before, it kept its old number until the next successful refresh, which for a usage file could be a window observed hours ago.
+
 ## 1.7.0 - 2026-12-03
 
 Thanks to @ToS0 for reading usage from a local file per profile (#36).

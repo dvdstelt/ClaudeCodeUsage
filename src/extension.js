@@ -19,9 +19,10 @@ import {loadProfiles, ensureProfiles} from './lib/profiles.js';
 import {signInReminder} from './lib/tokenStore.js';
 import {
     normalizeWindows, normalizeSpend, selectPanelWindows, groupPanelWindows, windowTag, tierIconName,
-    migratePanelWindows, shownPercent, pacePercent, shownPace,
+    migratePanelWindows, shownPercent, pacePercent, shownPace, expireWindow,
 } from './lib/usageModel.js';
 import {uiStyle, loadOverrides, boldNumbersMarkup, hoverShade, formatColor} from './lib/uiStyle.js';
+import {clearCachedUsage, loadCachedUsage, saveCachedUsage} from './lib/usageCache.js';
 
 const USAGE_SETTINGS_URL = 'https://claude.ai/settings/usage';
 
@@ -71,6 +72,14 @@ function trackTint(style, level, left) {
     return [r, g, b, Math.min(style.rgba('usage.track')[3], 0.5)];
 }
 
+// The opacity of a gauge or meter: full for current values, and for the last
+// good ones, shown after a failed refresh, the "Old values" UI setting. Those
+// keep their level colors, faded, so old numbers do not pass for current ones
+// and still say how close to a limit they were.
+function fadeOpacity(style, faded) {
+    return faded ? Math.round(Number(style.value('usage.stale-opacity')) / 100 * 255) : 255;
+}
+
 // An actor's inline style with its track color replaced by a tint (see
 // trackTint), or the plain inline style when there is none.
 function applyTrackInline(actor, style, cls, tint) {
@@ -89,6 +98,11 @@ const DEFAULT_STYLE = uiStyle();
 // triggers a refresh, and so does the poll timer; without a floor the two can
 // fire back-to-back and the second request is rate-limited (429) by the API.
 const MIN_REFRESH_MS = 60 * 1000;
+
+// A profile's last good usage is written to its cache file when it changes,
+// and otherwise at most this often, so the time it is shown with after a
+// restart ("As of …") is never much older than the values are.
+const CACHE_REWRITE_MS = 10 * 60 * 1000;
 
 // Projected end-of-window utilization at the current consumption rate. Returns
 // the larger of actual and projected, falling back to actual when the window
@@ -227,6 +241,15 @@ function profileChip(label) {
 // When a sign-in ends, in local time: "Sun 13 Dec, 09:53".
 function signInEndText(ms) {
     return GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000)).format('%a %-d %b, %H:%M');
+}
+
+// When the last good usage came in, for the line under a profile whose
+// refresh failed: the time alone when that was today, with the day otherwise.
+function asOfText(ms) {
+    const then = GLib.DateTime.new_from_unix_local(Math.floor(ms / 1000));
+    const now = GLib.DateTime.new_now_local();
+    const today = then.get_year() === now.get_year() && then.get_day_of_year() === now.get_day_of_year();
+    return then.format(today ? '%H:%M' : '%a %-d %b, %H:%M');
 }
 
 function relativeReset(iso) {
@@ -395,6 +418,7 @@ class Meter {
         this.root.add_child(this._caption);
         this._level = 'ok';
         this._left = false;
+        this._faded = false;
         this._style = DEFAULT_STYLE;
     }
 
@@ -407,6 +431,7 @@ class Meter {
         applyInline(this._fill, style, 'fill', this._level);
         this._pace.applyStyle(style);
         applyInline(this._caption, style, 'caption');
+        this._syncFade();
     }
 
     // pct is the percentage shown, and the bar fills to it: the share used,
@@ -415,18 +440,29 @@ class Meter {
     // projection can tint without resizing; with left set, a warn or crit
     // level also tints the track (see trackTint). pace places the pace
     // marker on the bar as shown, so with left set it is the share left
-    // (shownPace), and null (extra usage) shows none.
-    setValue(pct, caption, level, left = false, pace = null) {
+    // (shownPace), and null (extra usage) shows none. faded marks the last
+    // good values after a failed refresh (see fadeOpacity).
+    setValue(pct, caption, level, left = false, pace = null, faded = false) {
         this._pct.text = `${Math.round(pct)}%${left ? ' left' : ''}`;
         this._track.layout_manager.setFraction(Math.max(0, Math.min(100, pct)) / 100);
         this._level = level;
         this._left = left;
+        this._faded = faded;
         this._fill.style_class = `cu-fill ${levelClass(level)}`;
         applyInline(this._fill, this._style, 'fill', level);
         applyTrackInline(this._track, this._style, 'track', trackTint(this._style, level, left));
         this._pace.setPace(pace);
         this._caption.text = caption ?? '';
         this._caption.visible = !!caption;
+        this._syncFade();
+    }
+
+    // The bar and the percentage fade; the name and the reset caption, which
+    // stays true for old values, do not.
+    _syncFade() {
+        const opacity = fadeOpacity(this._style, this._faded);
+        setIfChanged(this._bar, 'opacity', opacity);
+        setIfChanged(this._pct, 'opacity', opacity);
     }
 
     // Update the meter's title in place (a reused meter can change label, e.g.
@@ -441,7 +477,9 @@ class Meter {
         this._pace.setPace(null);
         this._caption.visible = false;
         this._left = false;
+        this._faded = false;
         applyTrackInline(this._track, this._style, 'track', null);
+        this._syncFade();
     }
 
     // Destroys the meter's actor tree and releases the owned references.
@@ -693,6 +731,7 @@ class PanelGauge {
         this.root.add_child(this._pct);
         this._util = null;
         this._level = null;
+        this._faded = false;
         this._gauge = 'ring';
         this._over = false;
         this._tagClasses = ['panel-wtag'];
@@ -712,13 +751,15 @@ class PanelGauge {
     }
 
     // pct is the percentage shown and filled to: the share used, or with left
-    // set, the share left. level always comes from the share used.
-    setValue(pct, level, left = false) {
+    // set, the share left. level always comes from the share used. faded
+    // marks the last good values after a failed refresh (see fadeOpacity).
+    setValue(pct, level, left = false, faded = false) {
         this._util = pct;
         this._syncPctText();
         this._setLevel(level);
         this._ring.setValue(pct, level, left);
         this._bar.setValue(pct, level, left);
+        this._setFaded(faded);
     }
 
     setUnknown() {
@@ -727,6 +768,7 @@ class PanelGauge {
         this._setLevel(null);
         this._ring.setUnknown();
         this._bar.setUnknown();
+        this._setFaded(false);
     }
 
     // A failed refresh: '!' in the warning color, until the next good fetch.
@@ -738,6 +780,13 @@ class PanelGauge {
         this._setLevel('warn');
         this._ring.setUnknown();
         this._bar.setUnknown();
+        this._setFaded(false);
+    }
+
+    // The whole gauge fades, its tag included, so it reads as one old value.
+    _setFaded(faded) {
+        this._faded = faded;
+        setIfChanged(this.root, 'opacity', fadeOpacity(this._style, faded));
     }
 
     // The percentage as text, with or without its sign (a UI setting: without,
@@ -784,6 +833,7 @@ class PanelGauge {
         this._syncPctPlace();
         this._syncPctText();
         this._setLevel(this._level);
+        this._setFaded(this._faded);
     }
 
     applyVisibility(settings) {
@@ -914,16 +964,30 @@ class PanelGroup {
 // instances are orchestrated by ClaudeUsageIndicator, which shares a single
 // panel icon, poll timer, and countdown across all of them.
 class ProfileView {
-    constructor(profile, settings, panelBox, sectionsBox, showChip, isFirst, allowSharedToken, path) {
+    constructor(profile, settings, panelBox, sectionsBox, showChip, isFirst, allowSharedToken, path, cacheDir) {
         this.profile = profile;
         this._settings = settings;
         this._client = new UsageClient({
             configDir: profile.configDir, usageFile: profile.usageFile,
             settings, allowSharedToken, profileId: profile.id,
         });
+        // The usage document on screen, live or the last good one.
         this._lastUsage = null;
-        // Outcome of this profile's last refresh ('ok' | 'error' | 'signed-out'),
-        // read by the indicator for the shared "Updated …" line.
+        // The last usage that came in good, {usage, savedAt}: shown, marked as
+        // old, when a refresh fails (see _renderStale). It is also kept in a
+        // file in cacheDir (lib/usageCache.js), so that it is there after a
+        // restart too; that file is read once, alongside the first fetch.
+        this._cacheDir = cacheDir;
+        this._lastGood = null;
+        this._cachedLoad = null;
+        this._savedJson = null;
+        this._savedAt = 0;
+        // Whether the cache file may hold usage: unknown at first, true once a
+        // save is under way, false once signing out has removed it.
+        this._cacheMayExist = true;
+        // Outcome of this profile's last refresh, read by the indicator for
+        // the shared "Updated …" line: 'ok', 'stale' (failed, the last good
+        // usage is shown), 'error' (failed, nothing to show) or 'signed-out'.
         this.lastResult = null;
         // Normalised windows from the last render, cached for the panel
         // selector and the between-poll countdown.
@@ -1085,6 +1149,7 @@ class ProfileView {
         this._spendMeter?.applyStyle(style);
         for (const [label, [cls, state]] of this._lineStates)
             this._setLineState(label, cls, state);
+        setIfChanged(this._extra, 'opacity', fadeOpacity(style, this.lastResult === 'stale'));
         applyInline(this._panelBlock, style, 'panel-block');
         if (this._chip)
             applyInline(this._chip, style, 'panel-chip');
@@ -1149,6 +1214,9 @@ class ProfileView {
     // Fetches usage + profile for this account only; never rejects (errors are
     // reported through renderError). Caller drives concurrency across profiles.
     async refresh(cancellable) {
+        // The cached last good usage is read once, next to the first fetch,
+        // and only used should a fetch fail before any has succeeded.
+        this._cachedLoad ??= loadCachedUsage(this._cacheDir, this.profile.id, cancellable);
         const [usageRes, profileRes] = await Promise.allSettled([
             this._client.fetchUsage(cancellable),
             this._client.fetchProfile(cancellable),
@@ -1156,17 +1224,45 @@ class ProfileView {
         if (cancellable.is_cancelled())
             return;
         if (usageRes.status === 'rejected') {
+            if (!this._lastGood) {
+                const cached = await this._cachedLoad;
+                if (cancellable.is_cancelled())
+                    return;
+                this._lastGood = cached;
+            }
             this._renderError(usageRes.reason);
             return;
         }
         if (profileRes.status === 'rejected')
             logError(profileRes.reason, `claude-usage: profile fetch failed for "${this.profile.label}" (non-fatal)`);
         this._render(usageRes.value, profileRes.status === 'fulfilled' ? profileRes.value : null);
+        this._saveLastGood(cancellable);
+    }
+
+    // Writes the last good usage to the cache file when it changed, or when
+    // the copy there is old enough that the time it would be shown with
+    // undersells how recent the values are. A failed write is logged; the
+    // fallback just stays as it was.
+    _saveLastGood(cancellable) {
+        const {usage, savedAt} = this._lastGood ?? {};
+        if (!usage || !this._cacheDir)
+            return;
+        const json = JSON.stringify(usage);
+        if (json === this._savedJson && savedAt - this._savedAt < CACHE_REWRITE_MS)
+            return;
+        this._savedJson = json;
+        this._savedAt = savedAt;
+        this._cacheMayExist = true;
+        const label = this.profile.label;
+        saveCachedUsage(this._cacheDir, this.profile.id, {savedAt, usage}, cancellable).catch(e => {
+            if (!(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)))
+                logError(e, `claude-usage: could not cache the usage of "${label}"`);
+        });
     }
 
     _render(usage, profile) {
         this._error.visible = false;
-        this._lastUsage = usage;
+        this._lastGood = {usage, savedAt: Date.now()};
 
         if (profile?.account) {
             const sub = profile.application?.name ?? 'Claude';
@@ -1184,6 +1280,20 @@ class ProfileView {
                     : profile.account.has_claude_pro ? 'pro' : null);
             this._setTier(plan, profile.organization?.rate_limit_tier);
         }
+
+        // Before the meters and renderPanel: both read it, and renderPanel
+        // keeps the '!' for as long as this says 'error'.
+        this.lastResult = 'ok';
+        this._renderUsage(usage);
+        this._renderSignIn();
+        this.renderPanel();
+    }
+
+    // The meters and the extra usage from a usage document: the one just
+    // fetched, or after a failed refresh the last good one (_renderStale).
+    // Which of the two this.lastResult says, and it is set first.
+    _renderUsage(usage) {
+        this._lastUsage = usage;
 
         // Build the meter list from the normalised windows. The model prefers
         // the API's self-describing limits[] array (which now carries per-model
@@ -1217,11 +1327,6 @@ class ProfileView {
         }
 
         this._renderSpend(usage);
-        this._renderSignIn();
-
-        // Before renderPanel: it keeps the '!' for as long as this says 'error'.
-        this.lastResult = 'ok';
-        this.renderPanel();
     }
 
     // Says when this profile's Connect sign-in stops working, during its last
@@ -1249,6 +1354,8 @@ class ProfileView {
         const spend = normalizeSpend(usage);
         this._spend = spend;
         const parts = [spend?.used, spend?.limit].filter(Boolean);
+        // Old values keep their level's color, faded (see fadeOpacity).
+        const stale = this.lastResult === 'stale';
 
         if (spend && Number.isFinite(spend.percent)) {
             if (!this._spendMeter) {
@@ -1257,7 +1364,8 @@ class ProfileView {
                 this._section.insert_child_below(this._spendMeter.root, this._error);
             }
             const left = this._settings.get_boolean('show-remaining');
-            this._spendMeter.setValue(shownPercent(spend.percent, left), parts.join(' / '), spend.level, left);
+            this._spendMeter.setValue(shownPercent(spend.percent, left), parts.join(' / '),
+                spend.level, left, null, stale);
             this._extra.visible = false;
             return;
         }
@@ -1270,6 +1378,7 @@ class ProfileView {
         }
         this._extra.text = `Extra usage: ${parts.join(' / ')}`;
         this._setLineState(this._extra, 'extra', spend.level);
+        setIfChanged(this._extra, 'opacity', fadeOpacity(this._style, stale));
         this._extra.visible = true;
     }
 
@@ -1325,23 +1434,28 @@ class ProfileView {
     // amber for a near-reset overrun or a rising trend. It is floored at the
     // API's own severity, so a window the API flags as warning/critical never
     // reads calmer than the API says. The caption explains it in words.
-    _applyWindow(meter, w) {
+    // Old values (after a failed refresh) keep that color, faded, and lose
+    // what only current data can tell: the burn-rate note and the pace
+    // marker. A window whose reset has passed reads 0 % (see expireWindow).
+    _applyWindow(meter, fetched) {
+        const w = expireWindow(fetched);
         if (!w || !Number.isFinite(w.utilization)) {
             meter.setMuted();
             return;
         }
         const util = w.utilization;
+        const stale = this.lastResult === 'stale';
         const level = maxLevel(windowLevel(util, w.resetsAt, w.totalSeconds), w.apiLevel);
         let caption = w.resetsAt ? relativeReset(w.resetsAt)
             : (util > 0 ? '' : 'not used yet');
 
         const left = this._settings.get_boolean('show-remaining');
-        const note = projectionNote(util, w.resetsAt, w.totalSeconds, left);
+        const note = stale ? null : projectionNote(util, w.resetsAt, w.totalSeconds, left);
         if (note)
             caption = caption ? `${caption} · ${note}` : note;
 
         meter.setValue(shownPercent(util, left), caption, level, left,
-            shownPace(pacePercent(w.resetsAt, w.totalSeconds), left));
+            stale ? null : shownPace(pacePercent(w.resetsAt, w.totalSeconds), left), stale);
     }
 
     // Final level for a normalised window: the computed burn consequence,
@@ -1355,9 +1469,12 @@ class ProfileView {
     // and kept in role order). The 'worst' selector ranks by the computed
     // severity, then utilization, over the active limits — that is how a 100%
     // scoped window (e.g. Fable) reaches the panel even when the session and
-    // weekly totals are calm.
+    // weekly totals are calm. Windows whose reset has passed read 0 % (see
+    // expireWindow); this runs on every tick, so they do so the moment it does.
     _panelWindows() {
-        return selectPanelWindows(this._windows, this._settings.get_strv('panel-windows'),
+        const now = Date.now();
+        const current = this._windows.map(w => expireWindow(w, now));
+        return selectPanelWindows(current, this._settings.get_strv('panel-windows'),
             w => LEVEL_RANK[this._windowLevel(w)] * 1000 + (Number(w.utilization) || 0));
     }
 
@@ -1427,10 +1544,13 @@ class ProfileView {
     }
 
     // Values, colors and countdowns for the laid-out groups. After a failed
-    // refresh every gauge reads '!', and keeps reading it through countdown
-    // ticks and preference changes, until a fetch succeeds again.
+    // refresh with nothing to fall back on every gauge reads '!', and keeps
+    // reading it through countdown ticks and preference changes, until a
+    // fetch succeeds again. With the last good usage to fall back on, the
+    // gauges show it in its own colors, faded (see fadeOpacity), instead.
     _updatePanel(groups) {
         const failed = this.lastResult === 'error';
+        const stale = this.lastResult === 'stale';
         const left = this._settings.get_boolean('show-remaining');
         groups.forEach((g, i) => {
             this._groups[i].setReset(failed ? null : g.resetsAt);
@@ -1444,7 +1564,7 @@ class ProfileView {
                 if (failed)
                     gauge.setError();
                 else if (spend && Number.isFinite(spend.percent))
-                    gauge.setValue(shownPercent(spend.percent, left), spend.level, left);
+                    gauge.setValue(shownPercent(spend.percent, left), spend.level, left, stale);
                 else if (this.lastResult !== null)
                     gauge.setUnknown();
                 return;
@@ -1454,7 +1574,7 @@ class ProfileView {
                 if (failed)
                     gauge.setError();
                 else if (Number.isFinite(w.utilization))
-                    gauge.setValue(shownPercent(w.utilization, left), this._windowLevel(w), left);
+                    gauge.setValue(shownPercent(w.utilization, left), this._windowLevel(w), left, stale);
                 else
                     gauge.setUnknown();
             }
@@ -1477,8 +1597,6 @@ class ProfileView {
             logError(e, `claude-usage: rate limited for "${this.profile.label}", keeping last data`);
             return;
         }
-        this.lastResult = 'error';
-        this.renderPanel();
         let msg;
         const signInEnd = this._client.inAppSignInEnd();
         if (e instanceof UsageError && e.status === 401 && signInEnd && signInEnd <= Date.now()) {
@@ -1497,10 +1615,34 @@ class ProfileView {
             msg = 'Rate limited by Claude; will retry shortly.';
         else
             msg = e.message || 'Could not reach Claude';
+        logError(e, `claude-usage: refresh failed for "${this.profile.label}"`);
+        if (this._lastGood) {
+            this._renderStale(msg);
+            return;
+        }
+        this.lastResult = 'error';
+        this.renderPanel();
         this._error.text = msg;
         this._setLineState(this._error, 'error', null);
         this._error.visible = true;
-        logError(e, `claude-usage: refresh failed for "${this.profile.label}"`);
+    }
+
+    // A failed refresh with a last good usage to fall back on, from this
+    // session or from the cache file: that usage stays on screen, marked as
+    // old, instead of giving way to the error. The gauges and meters keep
+    // their level colors, faded (see fadeOpacity), windows whose reset has
+    // passed since read 0 %, and
+    // the error line says since when the values stand and why they are not
+    // newer. Any source counts: an empty or stale usage file, a refused or
+    // unreachable API. Only signing out clears it (_renderSignedOut).
+    _renderStale(msg) {
+        // Before rendering: the meters and the panel read it.
+        this.lastResult = 'stale';
+        this._renderUsage(this._lastGood.usage);
+        this.renderPanel();
+        this._error.text = `As of ${asOfText(this._lastGood.savedAt)} · ${msg}`;
+        this._setLineState(this._error, 'error', null);
+        this._error.visible = true;
     }
 
     // Clear any stale usage and show a muted "signed out" line. The account
@@ -1514,6 +1656,22 @@ class ProfileView {
         this._spend = null;
         this._dropSpendMeter();
         this._lastUsage = null;
+        // Nothing to fall back on either: the account is not signed in, so
+        // its old numbers are not shown as if it were. That goes for the
+        // cache file too, already read or not: a later failure, after signing
+        // in again, perhaps to another account, must not bring them back.
+        // The next good usage is written afresh.
+        this._lastGood = null;
+        this._cachedLoad = Promise.resolve(null);
+        this._savedJson = null;
+        this._savedAt = 0;
+        if (this._cacheMayExist && this._cacheDir) {
+            this._cacheMayExist = false;
+            const label = this.profile.label;
+            clearCachedUsage(this._cacheDir, this.profile.id).catch(e => {
+                logError(e, `claude-usage: could not remove the cached usage of "${label}"`);
+            });
+        }
 
         this._subtitle.text = 'Signed out';
         this._clearTier();
@@ -1591,16 +1749,21 @@ class ProfileView {
         this._meterBindings = [];
         this._windows = [];
         this._lastUsage = null;
+        this._lastGood = null;
+        this._cachedLoad = null;
+        this._savedJson = null;
         this._client = null;
     }
 }
 
 const ClaudeUsageIndicator = GObject.registerClass(
 class ClaudeUsageIndicator extends PanelMenu.Button {
-    _init(path, settings, openPreferences) {
+    // cacheDir holds each profile's last good usage (lib/usageCache.js).
+    _init(path, settings, openPreferences, cacheDir) {
         super._init(0.5, 'Claude Code Usage Monitor');
 
         this._path = path;
+        this._cacheDir = cacheDir;
         this._settings = settings;
         this._openPreferences = openPreferences;
         // Carry a pre-1.5 single "panel reflects" choice into panel-windows.
@@ -1689,7 +1852,7 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
             const ownsDefaultDir = Gio.File.new_for_path(profile.configDir).equal(defaultDir);
             const allowSharedToken = profiles.length === 1 || ownsDefaultDir;
             return new ProfileView(profile, this._settings, this._panelBox,
-                this._sectionsBox, showChip, i === 0, allowSharedToken, this._path);
+                this._sectionsBox, showChip, i === 0, allowSharedToken, this._path, this._cacheDir);
         });
         this._applyVisibility();
         this._applyStyle();
@@ -1774,7 +1937,8 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
     // One shared timestamp for the whole popup. Every profile refreshes in the
     // same cycle, so this reports the cycle: the time when at least one profile
     // updated, "Update failed" when every profile that could have fetched
-    // failed, and nothing at all when they are simply all signed out.
+    // failed (whether or not it shows older values instead), and nothing at
+    // all when they are simply all signed out.
     _renderUpdatedAt() {
         if (!this._updated)
             return;
@@ -1782,7 +1946,7 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
         if (results.includes('ok')) {
             const now = GLib.DateTime.new_now_local();
             this._updated.text = `Updated ${now.format('%H:%M:%S')}`;
-        } else if (results.includes('error')) {
+        } else if (results.includes('error') || results.includes('stale')) {
             this._updated.text = 'Update failed';
         } else {
             this._updated.text = '';
@@ -1946,7 +2110,8 @@ export default class ClaudeUsageExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._indicator = new ClaudeUsageIndicator(
-            this.path, this._settings, () => this.openPreferences());
+            this.path, this._settings, () => this.openPreferences(),
+            GLib.build_filenamev([GLib.get_user_cache_dir(), this.uuid]));
         // Watch both placement keys so a move applies immediately, with no
         // reload and no logging out.
         this._settings.connectObject(

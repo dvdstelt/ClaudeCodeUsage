@@ -355,6 +355,22 @@ export function pacePercent(resetsAt, totalSeconds, now = Date.now()) {
     return Math.max(0, (1 - remaining / totalSeconds) * 100);
 }
 
+// A window as it stands now. Once its reset has passed the window is over,
+// and the data holds nothing about the one after it: as far as it knows,
+// nothing has been used since. So it reads like a window nobody has used yet,
+// the way the API itself reports one: 0 %, no reset time, no API severity.
+// That matters for any data older than its windows: a usage file can carry a
+// window observed hours ago, the last good usage shown after a failed refresh
+// can outlive its resets, and even live API data does between a reset and
+// the next poll. A window whose reset has not passed (or has no reset time)
+// is returned as is.
+export function expireWindow(w, now = Date.now()) {
+    const reset = resetMs(w?.resetsAt);
+    if (reset === null || reset > now)
+        return w;
+    return {...w, utilization: 0, resetsAt: null, apiLevel: 'ok', isActive: false};
+}
+
 // ---- subscription tier icon ----
 
 // Tiers that have artwork in icons/ (tier-<name>-symbolic.svg). Add a name

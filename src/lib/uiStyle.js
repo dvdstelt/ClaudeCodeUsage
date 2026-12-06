@@ -124,6 +124,11 @@ export const UI_STYLE_GROUPS = [
                 {subtitle: 'The percentage in the top bar (and the "!" after a failed refresh) and the extra-usage line in the popup.'}),
             color('usage-text.crit', 'Critical text', '#ff6b6b',
                 [target('panel-pct', 'color', 'crit'), target('extra', 'color', 'crit')]),
+            // The extension fades the gauges and meters itself (actor opacity),
+            // so the level colors above, changed or not, carry over.
+            choice('usage.stale-opacity', 'Old values', '60',
+                [['80', 'Slightly faded'], ['60', 'Faded'], ['40', 'Strongly faded']], [],
+                {subtitle: 'After a failed refresh, the last good values stay in their colors, faded by this much.'}),
             color('usage.track', 'Track', 'rgba(128, 128, 128, 0.3)',
                 [target('panel-bar', 'background-color'), target('track', 'background-color')],
                 {subtitle: 'The unfilled part of a gauge or a meter.'}),
