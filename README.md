@@ -26,6 +26,7 @@ See [install](#install) instructions
 - **Rate projection.** Meters, the ring, and the panel percentage are colored by your projected end-of-window usage at the current burn rate, so a fast burn turns amber or red before you actually hit the limit. When a window is on track to run out early, the caption spells it out (for example `burning fast — out in ~1h20m at this rate`); a window that is merely rising shows `on track for ~N% by reset`.
 - **Pace marker.** Each meter in the dropdown has a thin line at the usage that an even rate of use gives by now. One day into the 7-day window, the line is at 1/7 (about 14%). A fill past the line is ahead of pace: at that rate, the window runs out before it resets. With "Show usage left" on, the line moves to the share an even rate leaves (6/7 in that example), so there a fill short of the line is ahead of pace.
 - **Live countdown.** The "resets in" captions tick down between polls, counting in seconds once a window is less than a minute from resetting.
+- **Last known values.** When a refresh fails, whatever the reason (the API refuses or cannot be reached, a usage file is empty or out of date), the profile keeps its last good values, in their usual colors but faded, and the line under them says since when they stand and why there is nothing newer, for example `As of 12:27 · Rate limited by Claude; will retry shortly.` They are kept on disk, so they are there after logging in again too. A window whose reset has passed since reads 0 %.
 - **Themeable.** The gauge track is a neutral grey that reads on both light and dark themes, and every color, size, spacing and font in the panel and the popup can be changed from the UI preference tabs.
 - **Configurable** refresh interval and choice of which windows the panel shows: any mix of the 5-hour window, the 7-day window, per-model windows such as Fable, whichever is most constrained, or the worst active limit, side by side.
 
@@ -90,7 +91,7 @@ The settings above are on the **General** tab. Three more tabs hold the look of 
 
 **Shared UI** holds two groups:
 
-- **Usage colors** - normal / warning / critical, their text colors, and the track, for the top bar's gauges and the popup's meters alike.
+- **Usage colors** - normal / warning / critical, their text colors, how far last known values fade after a failed refresh, and the track, for the top bar's gauges and the popup's meters alike.
 - **Common values** - the *muted text color* (the tier label, the tags and the countdown in the top bar, the secondary text in the popup), the *divider and separator color*, the *bar corner radius* (the bar gauge and the popup's meters) and the *percentage font weight*. Each of these is a base: every element still has its own value on the Top-Bar UI or Popup UI tab, which follows the shared one until you change it there, and follows it again when you reset it.
 
 Within a tab the same holds: one line width and spacing covers every separator line in the popup, and one size covers all of its secondary text. A few of the top-bar groups are worth knowing:
@@ -127,7 +128,7 @@ The file has the shape of the usage API's response. A minimal one:
 }
 ```
 
-`fetched_at` says when the writer last refreshed the file; without it, the file's modification time counts. Once that is more than 30 minutes ago, the profile shows an error instead of the old numbers, so a writer that has stopped does not go unnoticed. Further `limits` entries (`weekly_all`, or `weekly_scoped` with `scope.model.display_name` for a per-model window) and a `spend` block for extra usage work as in the API's response; `AGENTS.md` lists the fields.
+`fetched_at` says when the writer last refreshed the file; without it, the file's modification time counts. Once that is more than 30 minutes ago, or when the file holds no windows, the refresh counts as failed: the profile shows its last good values, faded, with the time they are from and the reason, so a writer that has stopped does not go unnoticed. Further `limits` entries (`weekly_all`, or `weekly_scoped` with `scope.model.display_name` for a per-model window) and a `spend` block for extra usage work as in the API's response; `AGENTS.md` lists the fields.
 
 The preferences have no field for it. Set `usageFile` on the profile in the `profiles` key with dconf instead. That key holds the profile list as JSON, so read it, add `"usageFile"` to the profile, and write it back:
 

@@ -45,7 +45,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
     tick. It re-lays-out (`_layoutPanel`) only when the layout signature
     (window keys per group, tags, divider text) changed, then re-applies
     values (`_updatePanel`). While `lastResult === 'error'` every gauge
-    reads `!`, so set `lastResult` before calling it. The tick
+    reads `!`, and while it is `'stale'` every gauge shows the last good
+    values in their level colors, faded, so set `lastResult` before calling it. The tick
     (`_scheduleCountdown`, 30s, or 1s under 90s to a reset) fetches nothing;
     popup meters are only re-applied while the menu is open.
   - Tier icons are `src/icons/tier-<name>-symbolic.svg` (the `-symbolic`
@@ -88,6 +89,8 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
     track's width while the track is laid out. Do not size the fill with
     `set_width()` from the track's width: a poll while the popup is closed
     reads a stale width, and the bars stay short when it opens.
+  - Last good usage: a failed refresh does not wipe the numbers. Each `ProfileView` keeps the last usage that came in good (`_lastGood`, `{usage, savedAt}`), and `_saveLastGood()` writes it to the profile's file in `~/.cache/<uuid>/` (`lib/usageCache.js`) when it changed, else at most every `CACHE_REWRITE_MS`. That file is read once, alongside the first fetch, and only used if a fetch fails before any has succeeded, so it covers the time right after a restart. On any failure but signing out (an empty or stale usage file, 401, 403, 429, a network error), `_renderError()` hands over to `_renderStale()` when there is a last good usage: `lastResult` becomes `'stale'`, `_renderUsage()` shows that usage, the panel's gauges and the popup's meters keep their level colors and fade (`fadeOpacity()`: actor opacity from the "Old values" choice `usage.stale-opacity` under "Shared UI", on the whole panel gauge, and on a meter's bar and percentage but not its name and reset caption; the extra-usage line fades too), so changed usage colors carry over and old numbers still show how close to a limit they were, the meters drop the burn-rate note and the pace marker, and the error line reads "As of <time> · <reason>". Without one it is the `'error'` state as before. A 429 while live data is on screen stays silent, as it was. `_renderSignedOut()` clears the last good usage, settles the cache read to nothing and removes the cache file (`clearCachedUsage()`, once per sign-out, guarded by `_cacheMayExist`), so that a later failure, after signing in again, perhaps to another account, cannot bring the old numbers back. The "Updated" footer counts `'stale'` as a failed update.
+  - Windows past their reset: `expireWindow()` (usageModel.js) turns a window whose reset has passed into 0 % with no reset time and no API severity, the way the API reports a window nobody has used yet. `_applyWindow()` and `_panelWindows()` apply it on every use, so it takes effect on the tick the reset passes, for live data (between a reset and the next poll), for a usage file that carries a window observed hours ago, and for the last good usage.
   - Sign-in reminder: `ProfileView._renderSignIn()` shows a line under the meters in the last three days before the profile's Connect sign-in stops working (`signInReminder()` in tokenStore.js), only while the token comes from that sign-in (`UsageClient.usingInAppSignIn`). The line uses `cu-extra` with `cu-warn`, so it follows the extra-usage line's UI settings and needs no setting of its own. After that moment, a 401 shows "Sign-in ended on <date>" instead of "Session expired".
 - `src/prefs.js` — Adwaita preferences (element toggles, the "Panel reflects"
   window switches, refresh interval, the "Claude profiles" list), bound to
@@ -154,6 +157,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   imports at all, so it is unit-testable under plain `node`
   (`tools/test-tokenStore.mjs`).
   Each entry also keeps `refreshExpiresAt`: the moment the sign-in stops working, which renewing never moves. `refreshDeadline()` reads it from a token response (`refresh_token_expires_in`), and `signInReminder()` decides the popup's reminder for the last `SIGN_IN_REMINDER_MS` (three days).
+- `src/lib/usageCache.js`: each profile's last good usage on disk, one file per profile in the cache directory the extension passes in (`~/.cache/<uuid>/<profile id>.json`, mode 0600), holding `{"saved_at": <ms>, "usage": <the document as fetched>}`. `loadCachedUsage()` never rejects (no file, a broken one or a cancellation is `null`); `saveCachedUsage()` creates the directory on first use and rejects on failure, which the caller logs. `clearCachedUsage()` removes the file when a profile signs out; a missing file or directory counts as done, any other failure rejects. A profile id outside `[A-Za-z0-9_-]` is made safe for the file name. Async GIO only, no shell imports, so `tools/test-usageCache.js` runs it under plain `gjs` in a temporary directory. The file of a removed profile is not cleaned up.
 - `src/lib/oauthCallback.js`: the loopback end of Connect. `listenForCallback({state})` starts a `Soup.Server` on a free localhost port (IPv4 and IPv6, same port), returns the `http://localhost:<port>/callback` redirect URI, and resolves with the code when the browser comes back with the right state. It refuses other states and keeps waiting, rejects on an error or after 10 minutes, rejects with `CallbackCancelled` on `stop()`, and stops listening when the wait ends. For prefs only. No Gtk or shell imports, so `tools/test-oauthCallback.js` drives it with real HTTP requests under plain `gjs`.
 - `src/lib/uiStyle.js` — the UI settings: a table (`UI_STYLE_GROUPS`) of
   every style value preferences can change, each group on exactly one of
@@ -162,7 +166,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `color`, `choice`, `bool`), its default, and its targets (style class,
   optional state class, `ok`/`warn`/`crit` or `dim`, and CSS properties;
   none for a value the extension paints or acts on itself: the ring's, the
-  pace marker's switch, width and reach, the `bold-numbers` switch, the percentage's `position` and `sign`). One value can have several targets, and that is
+  pace marker's switch, width and reach, the `bold-numbers` switch, the percentage's `position` and `sign`, the old values' fade `usage.stale-opacity`). One value can have several targets, and that is
   the rule rather than the exception: values meant to be the same thing are
   one setting (the shared "Usage colors" for the ring, the bar gauge, the
   popup meters and their text; one spacing for the panel's boxes; one
@@ -217,7 +221,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   the extra-usage money block (`normalizeSpend`), and the panel's window
   selection (`selectPanelWindows` over the `panel-windows` selectors,
   `windowTag` for the short panel tags, `migratePanelWindows` for the
-  `panel-window` upgrade), and where the popup's pace marker goes (`pacePercent`, the share of a window that has passed, and `shownPace` for the bar as shown). No GI or shell imports, so it is unit-testable
+  `panel-window` upgrade), and where the popup's pace marker goes (`pacePercent`, the share of a window that has passed, and `shownPace` for the bar as shown), and a window as it stands now (`expireWindow`, 0 % once its reset has passed). No GI or shell imports, so it is unit-testable
   under plain `node` (see `tools/test-usageModel.mjs`).
 - `src/stylesheet.css` — `cu-*` classes for the indicator and popup, and the
   defaults of every UI setting. Values shared between classes are declared
@@ -247,6 +251,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
 - `tools/test-tokenStore.mjs`: pure-`node` tests for `tokenStore.js`: `node tools/test-tokenStore.mjs`.
 - `tools/test-usageClient.js`: `UsageClient` token handling with the token endpoint stubbed (no network): `gjs -m tools/test-usageClient.js`.
 - `tools/test-oauthCallback.js`: the loopback callback server, with requests to 127.0.0.1 and ::1: `gjs -m tools/test-oauthCallback.js`.
+- `tools/test-usageCache.js`: the last-good-usage cache in a temporary directory: `gjs -m tools/test-usageCache.js`.
 - `tools/compile-schemas.sh` — recompiles the GSettings schema for a
   development install, and fails loudly if a key in the XML is missing from the
   result. A no-op when the compiled file is already current.
@@ -274,7 +279,7 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `grant_type=refresh_token` and the public Claude Code `client_id`.
 - Sign-in end: every token response (refresh and code exchange) carries `refresh_token_expires_in`, the seconds until the refresh token stops working, and with it the whole sign-in. Renewing does not move that moment. On 2026-12-02 it fell about 27 days after Connect, and earlier Connect sign-ins ended after about 30 days. Claude Code stores the same value as `refreshTokenExpiresAt`. The response also carries `token_uuid`, `organization` and `account`, which the extension does not use.
 - Connect: `https://claude.ai/oauth/authorize` with PKCE and a loopback `redirect_uri` of `http://localhost:<port>/callback`, the redirect Claude Code uses with the same client id. The paste fallback uses `https://console.anthropic.com/oauth/code/callback`, which shows the code to paste. The code exchange must repeat the `redirect_uri` of its authorize request.
-- Usage file (optional, per profile): a profile's `usageFile` replaces the usage API with a local JSON file of the same shape, read with `load_contents_async`, plus its modification time from `query_info_async`. Such a profile skips tokens and the profile fetch entirely. `usageFileProblem()` in `usageModel.js` rejects a file that holds no windows, or whose top-level `fetched_at` (optional, ISO 8601), or without a valid one its modification time, is more than 30 minutes old. prefs has no field for it: the README shows how to set it with dconf, and the panel picks up such a change through `changed::profiles`.
+- Usage file (optional, per profile): a profile's `usageFile` replaces the usage API with a local JSON file of the same shape, read with `load_contents_async`, plus its modification time from `query_info_async`. Such a profile skips tokens and the profile fetch entirely. `usageFileProblem()` in `usageModel.js` rejects a file that holds no windows, or whose top-level `fetched_at` (optional, ISO 8601), or without a valid one its modification time, is more than 30 minutes old. Such a rejection is a failed refresh like any other: with a last good usage the profile shows it, faded, with "As of <time>" and the reason. prefs has no field for it: the README shows how to set it with dconf, and the panel picks up such a change through `changed::profiles`.
 
 These are undocumented internal endpoints and may change without notice.
 

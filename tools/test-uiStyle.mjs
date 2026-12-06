@@ -278,7 +278,7 @@ test('the tabs: what each holds', () => {
     // Every group is on one tab, and the shared ones come first in the table.
     assert.equal(UI_PAGES.reduce((n, page) => n + pageGroups(page.id).length, 0), UI_STYLE_GROUPS.length);
     assert.deepEqual(UI_STYLE_GROUPS.slice(0, 2), pageGroups('shared'));
-    assert.equal(rows('shared'), 10);
+    assert.equal(rows('shared'), 11);
     assert.ok(rows('topbar') < 50 && rows('popup') < 50, `${rows('topbar')} / ${rows('popup')} rows`);
     assert.deepEqual(UI_TEXT_SETTINGS.map(t => t.key), ['panel-lead-divider', 'panel-divider']);
 });

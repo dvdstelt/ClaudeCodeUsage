@@ -7,7 +7,7 @@ import {
     normalizeWindows, normalizeSpend, apiSeverityLevel, limitLabel, limitKey,
     selectPanelWindows, windowTag, migratePanelWindows, groupPanelWindows, tierIconName,
     shownPercent, pacePercent, shownPace, PANEL_SELECTORS, TIER_ICONS,
-    usageFileProblem, USAGE_FILE_MAX_AGE_MS,
+    usageFileProblem, USAGE_FILE_MAX_AGE_MS, expireWindow,
 } from '../src/lib/usageModel.js';
 
 let passed = 0;
@@ -418,6 +418,40 @@ test('usageFileProblem falls back to the modification time without fetched_at', 
     assert.match(usageFileProblem({fetched_at: oldFetch, limits}, {now, modifiedAt: minutesAgo(1)}), /stale \(last updated 45 min ago\)/);
     const newFetch = new Date(minutesAgo(5)).toISOString();
     assert.equal(usageFileProblem({fetched_at: newFetch, limits}, {now, modifiedAt: minutesAgo(45)}), null);
+});
+
+// --- windows past their reset ---
+test('expireWindow: a window past its reset reads 0 %, with no reset time and no API severity', () => {
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const [w] = normalizeWindows({limits: [
+        {kind: 'session', group: 'session', percent: 97, severity: 'critical', is_active: true,
+            resets_at: '2026-12-05T02:20:00Z'},
+    ]});
+    const e = expireWindow(w, now);
+    assert.equal(e.utilization, 0);
+    assert.equal(e.resetsAt, null);
+    assert.equal(e.apiLevel, 'ok');
+    assert.equal(e.isActive, false);
+    // Everything that says which window it is stays.
+    for (const k of ['key', 'label', 'role', 'totalSeconds', 'order'])
+        assert.deepEqual(e[k], w[k], k);
+    // The original is left alone, so the data can be expired again later.
+    assert.equal(w.utilization, 97);
+    // Exactly at the reset it is over too.
+    assert.equal(expireWindow(w, Date.parse(w.resetsAt)).utilization, 0);
+});
+
+test('expireWindow: a window before its reset, or without one, is returned as is', () => {
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const [ahead, none] = normalizeWindows({limits: [
+        {kind: 'session', group: 'session', percent: 40, resets_at: '2026-12-05T14:00:00Z'},
+        {kind: 'weekly_all', group: 'weekly', percent: 0, resets_at: null},
+    ]});
+    assert.equal(expireWindow(ahead, now), ahead);
+    assert.equal(expireWindow(none, now), none);
+    const junk = {...ahead, resetsAt: 'not a date'};
+    assert.equal(expireWindow(junk, now), junk);
+    assert.equal(expireWindow(null, now), null);
 });
 
 console.log(`\n${passed} tests passed`);
