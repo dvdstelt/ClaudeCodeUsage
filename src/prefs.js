@@ -160,6 +160,26 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         // (What divides them, the two divider texts, is under "Top-Bar UI".)
         this._addPanelWindowsGroup(page, settings);
 
+        // ---- when the usage colors change (the colors are under "Shared UI") ----
+        const thresholds = new Adw.PreferencesGroup({
+            title: 'Color thresholds',
+            description: 'How much of a limit must be used before its color changes, in the panel ' +
+                'and the popup. Always the share used, also with "Show usage left" on.',
+        });
+        page.add(thresholds);
+        for (const [key, title, subtitle] of [
+            ['warning-percent', 'Warning', 'Percentage used from which the warning color shows.'],
+            ['critical-percent', 'Critical', 'Percentage used from which the critical color shows. Keep it above the warning.'],
+        ]) {
+            const row = new Adw.SpinRow({
+                title,
+                subtitle,
+                adjustment: new Gtk.Adjustment({lower: 1, upper: 100, step_increment: 1, page_increment: 5}),
+            });
+            thresholds.add(row);
+            settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+        }
+
         // ---- behaviour ----
         const behaviour = new Adw.PreferencesGroup({title: 'Behaviour'});
         page.add(behaviour);
@@ -236,7 +256,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             ['seven-day', '7-day window', 'All models.'],
             ['scoped', 'Per-model 7-day windows', 'Every model-specific limit, e.g. Fable.'],
             ['max', 'Most constrained', 'Whichever window has the highest usage.'],
-            ['worst', 'Worst active limit', 'Highest severity among the active limits; surfaces a maxed-out per-model window.'],
+            ['worst', 'Worst active limit', 'Highest usage among the active limits; surfaces a maxed-out per-model window.'],
         ];
         const switches = new Map();
         const selected = () => new Set(settings.get_strv('panel-windows'));

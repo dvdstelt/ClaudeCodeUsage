@@ -7,7 +7,7 @@ import {
     normalizeWindows, normalizeSpend, apiSeverityLevel, limitLabel, limitKey,
     selectPanelWindows, windowTag, migratePanelWindows, groupPanelWindows, tierIconName,
     shownPercent, pacePercent, shownPace, PANEL_SELECTORS, TIER_ICONS,
-    usageFileProblem, USAGE_FILE_MAX_AGE_MS,
+    usageLevel, usageFileProblem, USAGE_FILE_MAX_AGE_MS,
 } from '../src/lib/usageModel.js';
 
 let passed = 0;
@@ -137,8 +137,8 @@ test('selectPanelWindows: each selector alone picks the expected window', () => 
     assert.deepEqual(keys(selectPanelWindows(liveWindows, ['scoped'])), [FABLE]);
     // max: Fable is at 100%
     assert.deepEqual(keys(selectPanelWindows(liveWindows, ['max'])), [FABLE]);
-    // worst: only Fable is active, so it wins regardless of score
-    assert.deepEqual(keys(selectPanelWindows(liveWindows, ['worst'], () => 0)), [FABLE]);
+    // worst: only Fable is active, so it wins
+    assert.deepEqual(keys(selectPanelWindows(liveWindows, ['worst'])), [FABLE]);
 });
 
 test('selectPanelWindows: union keeps role order and drops duplicates', () => {
@@ -150,11 +150,11 @@ test('selectPanelWindows: union keeps role order and drops duplicates', () => {
     assert.deepEqual(keys(selectPanelWindows(liveWindows, PANEL_SELECTORS)), [SESSION, WEEKLY, FABLE]);
 });
 
-test('selectPanelWindows: worst uses the caller score over the active pool, else all', () => {
-    // No active windows: the score decides across every window.
-    const calm = liveWindows.map(w => ({...w, isActive: false}));
-    const scoreSession = w => (w.role === 'session' ? 99 : 0);
-    assert.deepEqual(keys(selectPanelWindows(calm, ['worst'], scoreSession)), [SESSION]);
+test('selectPanelWindows: worst is the highest usage in the active pool, else of all', () => {
+    const active = (...roles) => liveWindows.map(w => ({...w, isActive: roles.includes(w.role)}));
+    assert.deepEqual(keys(selectPanelWindows(active('session'), ['worst'])), [SESSION]);
+    assert.deepEqual(keys(selectPanelWindows(active('session', 'weekly'), ['worst'])), [WEEKLY]);
+    assert.deepEqual(keys(selectPanelWindows(active(), ['worst'])), [FABLE]);
 });
 
 test('selectPanelWindows: unknown selectors ignored, nothing matched falls back to the first window', () => {
@@ -342,6 +342,21 @@ test('migratePanelWindows: seeds the list from the old single choice exactly onc
     s = fake({'panel-window': 'nope'});
     migratePanelWindows(s);
     assert.deepEqual(s.writes, []);
+});
+
+test('usageLevel: follows the share used against the two thresholds', () => {
+    assert.equal(usageLevel(0, 75, 90), 'ok');
+    assert.equal(usageLevel(20, 75, 90), 'ok');
+    assert.equal(usageLevel(74.4, 75, 90), 'ok');
+    // Shown as 75% and 90%, so colored as such.
+    assert.equal(usageLevel(74.5, 75, 90), 'warn');
+    assert.equal(usageLevel(89, 75, 90), 'warn');
+    assert.equal(usageLevel(89.5, 75, 90), 'crit');
+    assert.equal(usageLevel(104, 75, 90), 'crit');
+    assert.equal(usageLevel(55, 50, 60), 'warn');
+    // Critical at or below warning: no warning level.
+    assert.equal(usageLevel(59, 80, 60), 'ok');
+    assert.equal(usageLevel(60, 80, 60), 'crit');
 });
 
 test('shownPercent: the share used as is, or the share left, rounded and never below 0', () => {

@@ -27,6 +27,18 @@
       <summary>Show usage left instead of used</summary>
       <description>Show how much of each usage window and of the extra usage is left (100% minus the used share) instead of how much is used, in the panel and in the popup. The gauges fill with what is left, and their colors still follow the usage.</description>
     </key>
+    <key name="warning-percent" type="i">
+      <range min="1" max="100"/>
+      <default>75</default>
+      <summary>Warning threshold</summary>
+      <description>The share used, in percent, from which a usage window or the extra usage gets the warning color, in the panel and in the popup. Always the share used, also with show-remaining on.</description>
+    </key>
+    <key name="critical-percent" type="i">
+      <range min="1" max="100"/>
+      <default>90</default>
+      <summary>Critical threshold</summary>
+      <description>The share used, in percent, from which a usage window or the extra usage gets the critical color, in the panel and in the popup. At or below warning-percent, there is no warning color. Always the share used, also with show-remaining on.</description>
+    </key>
     <key name="show-tier" type="b">
       <default>true</default>
       <summary>Show the subscription tier label</summary>
@@ -61,7 +73,7 @@
     <key name="panel-windows" type="as">
       <default>['five-hour']</default>
       <summary>Panel usage windows</summary>
-      <description>Which usage windows the panel shows, one gauge (ring/bar, percentage) per window, tagged "5h"/"7d"/model name when more than one is shown. Accepted selectors: five-hour (the 5-hour window), seven-day (the 7-day all-models window), scoped (every per-model 7-day window, e.g. Fable), max (whichever window has the highest utilization), worst (the worst active limit by severity — surfaces a maxed-out per-model window). Unknown selectors are ignored and a window matched by several selectors is shown once. Empty falls back to the first window.</description>
+      <description>Which usage windows the panel shows, one gauge (ring/bar, percentage) per window, tagged "5h"/"7d"/model name when more than one is shown. Accepted selectors: five-hour (the 5-hour window), seven-day (the 7-day all-models window), scoped (every per-model 7-day window, e.g. Fable), max (whichever window has the highest utilization), worst (the active limit with the highest utilization — surfaces a maxed-out per-model window). Unknown selectors are ignored and a window matched by several selectors is shown once. Empty falls back to the first window.</description>
     </key>
     <key name="panel-divider" type="s">
       <default>' '</default>
