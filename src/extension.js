@@ -19,14 +19,11 @@ import {loadProfiles, ensureProfiles} from './lib/profiles.js';
 import {signInReminder} from './lib/tokenStore.js';
 import {
     normalizeWindows, normalizeSpend, selectPanelWindows, groupPanelWindows, windowTag, tierIconName,
-    migratePanelWindows, shownPercent, pacePercent, shownPace,
+    migratePanelWindows, shownPercent, pacePercent, shownPace, usageLevel,
 } from './lib/usageModel.js';
 import {uiStyle, loadOverrides, boldNumbersMarkup, hoverShade, formatColor} from './lib/uiStyle.js';
 
 const USAGE_SETTINGS_URL = 'https://claude.ai/settings/usage';
-
-// Severity levels, least to most severe.
-const LEVEL_RANK = {ok: 0, warn: 1, crit: 2};
 
 // Gauge-map key for the single gauge shown while a profile has no windows to
 // display: '…' before the first fetch, '—' when signed out, or the extra-usage
@@ -39,20 +36,6 @@ const PLACEHOLDER_GAUGE = '';
 const VERTICAL_BOX = parseInt(PACKAGE_VERSION) >= 51
     ? {orientation: Clutter.Orientation.VERTICAL}
     : {vertical: true};
-
-// Severity from a raw utilization %: how full the bucket is right now.
-function utilLevel(util) {
-    if (util >= 90)
-        return 'crit';
-    if (util >= 75)
-        return 'warn';
-    return 'ok';
-}
-
-// The more severe of two levels.
-function maxLevel(a, b) {
-    return LEVEL_RANK[a] >= LEVEL_RANK[b] ? a : b;
-}
 
 // Style-class suffix for a level (cu-ok / cu-warn / cu-crit).
 function levelClass(level) {
@@ -142,10 +125,9 @@ function humanDuration(seconds, sep = ' ') {
     return `${days}d${sep}${hrs % 24}h`;
 }
 
-// Being locked out for at least this fraction of the window makes a fast burn
-// "critical" (red). A shorter lockout (running out just before the reset) only
-// warrants a warning (amber).
-const LOCKOUT_CRIT_FRAC = 0.10;
+// Being locked out for at least this fraction of the window makes the caption
+// say "burning fast". A shorter lockout means running out just before the reset.
+const LOCKOUT_FAST_FRAC = 0.10;
 
 // How long you'd be stuck at the limit before the window resets, in seconds, at
 // the current burn rate, or null when the pace doesn't run out before reset.
@@ -157,36 +139,13 @@ function lockoutSeconds(util, resetsAtIso, totalSeconds) {
     return Math.max(0, remaining - exhaust);
 }
 
-// Severity for a usage window, based on the *consequence* of the current burn
-// rather than the raw projected percentage. Red is reserved for "out of
-// headroom now, or locked out for a meaningful stretch"; a burn that only just
-// overruns right before the reset stays amber.
-function windowLevel(util, resetsAtIso, totalSeconds) {
-    // Floor: how full the bucket is right now, independent of timing.
-    let level = utilLevel(util);
-
-    const lockout = lockoutSeconds(util, resetsAtIso, totalSeconds);
-    if (lockout !== null) {
-        // Projected to run out before the reset: escalate by how long you'd be
-        // locked out, as a fraction of the whole window.
-        const projLevel = lockout >= totalSeconds * LOCKOUT_CRIT_FRAC ? 'crit' : 'warn';
-        level = maxLevel(level, projLevel);
-    } else {
-        // Won't run out before the reset: a rising window can warn, but never
-        // go critical from projection alone.
-        if (projectedUtil(util, resetsAtIso, totalSeconds) >= 75)
-            level = maxLevel(level, 'warn');
-    }
-    return level;
-}
-
-// Caption note explaining the projection, tied to the same lockout threshold as
-// windowLevel so an amber gauge never reads "burning fast". With "Show usage
-// left" on (remaining), the projected number is the share left too.
+// Caption note with the projection at the current burn rate. It is words only:
+// the colors follow the usage itself (see usageLevel). With "Show usage left"
+// on (remaining), the projected number is the share left too.
 function projectionNote(util, resetsAtIso, totalSeconds, remaining = false) {
     const lockout = lockoutSeconds(util, resetsAtIso, totalSeconds);
     if (lockout !== null) {
-        if (lockout >= totalSeconds * LOCKOUT_CRIT_FRAC) {
+        if (lockout >= totalSeconds * LOCKOUT_FAST_FRAC) {
             const exhaust = exhaustSeconds(util, resetsAtIso, totalSeconds);
             return `burning fast — out in ~${humanDuration(exhaust)} at this rate`;
         }
@@ -411,10 +370,9 @@ class Meter {
 
     // pct is the percentage shown, and the bar fills to it: the share used,
     // or with left set, the share left (then shown as "73% left"). level
-    // drives the color and must always come from the share used, so
-    // projection can tint without resizing; with left set, a warn or crit
-    // level also tints the track (see trackTint). pace places the pace
-    // marker on the bar as shown, so with left set it is the share left
+    // drives the color and must always come from the share used; with left
+    // set, a warn or crit level also tints the track (see trackTint). pace
+    // places the pace marker on the bar as shown, so with left set it is the share left
     // (shownPace), and null (extra usage) shows none.
     setValue(pct, caption, level, left = false, pace = null) {
         this._pct.text = `${Math.round(pct)}%${left ? ' left' : ''}`;
@@ -535,7 +493,7 @@ class Ring extends St.DrawingArea {
         cr.stroke();
 
         if (this._util !== null && this._util > 0) {
-            cr.setSourceRGBA(...this._colors[this._level ?? utilLevel(this._util)]);
+            cr.setSourceRGBA(...this._colors[this._level ?? 'ok']);
             cr.arc(cx, cy, radius, start, start + (this._util / 100) * 2 * Math.PI);
             cr.stroke();
         }
@@ -1244,7 +1202,8 @@ class ProfileView {
     // When it carries a numeric percent, it gets the same bar treatment as a
     // rate-limit window (so pooled/enterprise accounts, which have no
     // per-window limits at all, still get a bar); otherwise it falls back to
-    // a plain line, colored by the API's severity.
+    // a plain line, colored by the API's severity (there is no percentage to
+    // hold against the thresholds).
     _renderSpend(usage) {
         const spend = normalizeSpend(usage);
         this._spend = spend;
@@ -1257,7 +1216,8 @@ class ProfileView {
                 this._section.insert_child_below(this._spendMeter.root, this._error);
             }
             const left = this._settings.get_boolean('show-remaining');
-            this._spendMeter.setValue(shownPercent(spend.percent, left), parts.join(' / '), spend.level, left);
+            this._spendMeter.setValue(shownPercent(spend.percent, left), parts.join(' / '),
+                this._usageLevel(spend.percent), left);
             this._extra.visible = false;
             return;
         }
@@ -1304,10 +1264,11 @@ class ProfileView {
     }
 
     // Re-applies the last fetched usage so the time-derived parts move between
-    // polls: the reset countdowns and the burn-rate colors. Nothing is
+    // polls: the reset countdowns and the burn-rate captions. Nothing is
     // fetched. The popup's meters only need it while the menu is open (the
     // indicator also calls this the moment it opens, and when "Show usage
-    // left" changes, which the extra-usage meter follows too).
+    // left" or a color threshold changes, which the extra-usage meter
+    // follows too).
     refreshCountdowns(menuOpen) {
         if (!this._lastUsage)
             return;
@@ -1319,19 +1280,16 @@ class ProfileView {
         this.renderPanel();
     }
 
-    // Renders a meter from a normalised usage window. The color reflects the
-    // consequence of the current burn (see windowLevel): red only when you're
-    // out of headroom now or would be locked out for a meaningful stretch;
-    // amber for a near-reset overrun or a rising trend. It is floored at the
-    // API's own severity, so a window the API flags as warning/critical never
-    // reads calmer than the API says. The caption explains it in words.
+    // Renders a meter from a normalised usage window. The color follows
+    // the share used (see _usageLevel), never the projection or the API's
+    // severity, so it always agrees with the percentage next to it. The
+    // projection is in the caption.
     _applyWindow(meter, w) {
         if (!w || !Number.isFinite(w.utilization)) {
             meter.setMuted();
             return;
         }
         const util = w.utilization;
-        const level = maxLevel(windowLevel(util, w.resetsAt, w.totalSeconds), w.apiLevel);
         let caption = w.resetsAt ? relativeReset(w.resetsAt)
             : (util > 0 ? '' : 'not used yet');
 
@@ -1340,25 +1298,22 @@ class ProfileView {
         if (note)
             caption = caption ? `${caption} · ${note}` : note;
 
-        meter.setValue(shownPercent(util, left), caption, level, left,
+        meter.setValue(shownPercent(util, left), caption, this._usageLevel(util), left,
             shownPace(pacePercent(w.resetsAt, w.totalSeconds), left));
     }
 
-    // Final level for a normalised window: the computed burn consequence,
-    // floored at the API's severity.
-    _windowLevel(w) {
-        return maxLevel(windowLevel(w.utilization, w.resetsAt, w.totalSeconds), w.apiLevel);
+    // Color level for a share used: how full the window (or the extra usage)
+    // is right now, against the warning and critical thresholds.
+    _usageLevel(util) {
+        return usageLevel(util, this._settings.get_int('warning-percent'),
+            this._settings.get_int('critical-percent'));
     }
 
     // Which normalised usage windows the panel shows, per the panel-windows
     // preference (any mix of 5-hour / 7-day / per-model / max / worst, merged
-    // and kept in role order). The 'worst' selector ranks by the computed
-    // severity, then utilization, over the active limits — that is how a 100%
-    // scoped window (e.g. Fable) reaches the panel even when the session and
-    // weekly totals are calm.
+    // and kept in role order).
     _panelWindows() {
-        return selectPanelWindows(this._windows, this._settings.get_strv('panel-windows'),
-            w => LEVEL_RANK[this._windowLevel(w)] * 1000 + (Number(w.utilization) || 0));
+        return selectPanelWindows(this._windows, this._settings.get_strv('panel-windows'));
     }
 
     // The gauge for a window key, created (with the current visibility
@@ -1375,8 +1330,7 @@ class ProfileView {
     }
 
     // Syncs the panel with the selected windows. Runs after every poll, on
-    // preference changes, and on the countdown tick (the 'worst' selector
-    // depends on the burn rate, so the selection can move between polls).
+    // preference changes, and on the countdown tick.
     // The layout — which gauges exist, how they group, dividers, tags — is
     // only redone when its signature changes, so an unchanged panel costs a
     // string compare; the values are then re-applied, which is cheap.
@@ -1444,7 +1398,7 @@ class ProfileView {
                 if (failed)
                     gauge.setError();
                 else if (spend && Number.isFinite(spend.percent))
-                    gauge.setValue(shownPercent(spend.percent, left), spend.level, left);
+                    gauge.setValue(shownPercent(spend.percent, left), this._usageLevel(spend.percent), left);
                 else if (this.lastResult !== null)
                     gauge.setUnknown();
                 return;
@@ -1454,7 +1408,7 @@ class ProfileView {
                 if (failed)
                     gauge.setError();
                 else if (Number.isFinite(w.utilization))
-                    gauge.setValue(shownPercent(w.utilization, left), this._windowLevel(w), left);
+                    gauge.setValue(shownPercent(w.utilization, left), this._usageLevel(w.utilization), left);
                 else
                     gauge.setUnknown();
             }
@@ -1651,6 +1605,8 @@ class ClaudeUsageIndicator extends PanelMenu.Button {
             'changed::panel-windows', () => this._renderAllPanels(),
             'changed::panel-divider', () => this._renderAllPanels(),
             'changed::show-remaining', () => this._refreshCountdowns(),
+            'changed::warning-percent', () => this._refreshCountdowns(),
+            'changed::critical-percent', () => this._refreshCountdowns(),
             'changed::ui-style', () => this._applyStyle(),
             'changed::poll-seconds', () => this._startTimer(),
             // Signing in (or out) from prefs changes the token source; refetch.

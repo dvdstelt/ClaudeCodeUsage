@@ -105,6 +105,9 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `show-remaining` (bool, show 100% minus usage, for the windows and the
   extra usage, in the panel and popup, via `shownPercent()` in usageModel.js;
   default off),
+  `warning-percent`/`critical-percent` (1-100, default 75/90: the share used from
+  which the warn/crit color shows, via `usageLevel()` in usageModel.js; the
+  burn-rate projection only feeds the popup captions, never a color),
   `panel-gauge` (`ring`|`bar`|`none`),
   `panel-windows` (`as`, any of `five-hour`|`seven-day`|`scoped`|`max`|`worst`;
   one panel gauge per matched window, merged and shown in role order),

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- "Color thresholds" in the preferences: the percentage used from which a limit gets the warning color (default 75%) and the critical color (default 90%).
+
+### Changed
+- The colors follow the percentage used. Before, they followed the projected usage at the end of the window (and the API's own severity), so a window at 20% could be red. The projection is still in the dropdown's captions. "Worst active limit" now picks the active limit with the highest usage.
+
 ## 1.7.0 - 2026-12-03
 
 Thanks to @ToS0 for reading usage from a local file per profile (#36).

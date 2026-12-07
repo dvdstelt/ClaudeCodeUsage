@@ -17,8 +17,8 @@ const SEVEN_DAY_SECONDS = 7 * 24 * 3600;
 export const GROUP_SECONDS = {session: FIVE_HOUR_SECONDS, weekly: SEVEN_DAY_SECONDS};
 
 // Map the API's severity string to the extension's internal level. Unknown or
-// missing severities are treated as calm ('ok') so a new value never trips the
-// gauge red on its own — the computed burn model still colors it.
+// missing severities are treated as calm ('ok'). Only an extra-usage line without
+// a percentage is colored by it; everything else goes by usageLevel().
 export function apiSeverityLevel(sev) {
     switch (sev) {
     case 'critical':
@@ -237,11 +237,11 @@ export function migratePanelWindows(settings) {
 // The windows the panel should show for a list of selectors: the union of
 // what each selector picks, de-duplicated by key and kept in the windows'
 // own (role) order so the panel always reads session → weekly → per-model.
-// `worstScore(w)` ranks windows for the 'worst' selector (the caller supplies
-// it because the burn-rate severity model lives in the shell code). Falls
+// 'worst' is the highest utilization among the active limits (all windows when
+// none is active), where 'max' always looks at every window. Falls
 // back to the first window when nothing matched, so a selection that the
 // current API response cannot satisfy still shows something.
-export function selectPanelWindows(windows, selectors, worstScore = w => Number(w.utilization) || 0) {
+export function selectPanelWindows(windows, selectors) {
     if (!Array.isArray(windows) || !windows.length)
         return [];
     const picked = new Set();
@@ -273,8 +273,7 @@ export function selectPanelWindows(windows, selectors, worstScore = w => Number(
         case 'worst': {
             const active = windows.filter(w => w.isActive);
             const pool = active.length ? active : windows;
-            const w = pool.reduce((best, x) => (worstScore(x) > worstScore(best) ? x : best));
-            picked.add(w.key);
+            picked.add(highest(pool).key);
             break;
         }
         default:
@@ -386,6 +385,17 @@ export function windowTag(w) {
     default:
         return String(w?.label ?? '');
     }
+}
+
+// Color level for a share used: 'crit' from critAt, 'warn' from warnAt, else
+// 'ok'. Rounded like the percentage on screen, so a gauge that reads 75% has the
+// color of 75%. Critical is checked first: with critAt at or below warnAt there
+// is simply no warning level.
+export function usageLevel(util, warnAt, critAt) {
+    const pct = Math.round(util);
+    if (pct >= critAt)
+        return 'crit';
+    return pct >= warnAt ? 'warn' : 'ok';
 }
 
 // The percentage to show for a share used (a window's utilization or the
