@@ -234,6 +234,29 @@ export function migratePanelWindows(settings) {
         settings.set_strv('panel-windows', [old]);
 }
 
+// ---- shortcut key ----
+
+// The GSettings key that holds the shortcut, which is also its keybinding name.
+// The shell keeps one table of keybinding names for every extension, so the
+// name carries the extension's prefix: under the old generic `toggle-menu`,
+// whichever extension registered it first took it, and the other's shortcut
+// did nothing.
+export const TOGGLE_MENU_KEY = 'claude-usage-toggle-menu';
+
+// One-time upgrade from the `toggle-menu` key: if the user had set a shortcut
+// there and has never touched the new key, carry it over so the shortcut keeps
+// working. Duck-typed settings (only get_user_value/get_strv/set_strv), so it
+// stays GI-free.
+export function migrateToggleMenu(settings) {
+    if (settings.get_user_value(TOGGLE_MENU_KEY) !== null)
+        return;
+    if (settings.get_user_value('toggle-menu') === null)
+        return;
+    const old = settings.get_strv('toggle-menu');
+    if (old.length)
+        settings.set_strv(TOGGLE_MENU_KEY, old);
+}
+
 // The windows the panel should show for a list of selectors: the union of
 // what each selector picks, de-duplicated by key and kept in the windows'
 // own (role) order so the panel always reads session → weekly → per-model.

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+- The shortcut that opens the popup could stop another extension's shortcut from working, and the other way round. The shell keeps one list of shortcut names for all extensions, and this one used the generic name `toggle-menu`, which other extensions use too (Clipboard History, for one). Whichever loaded first at login kept the name, so the other's shortcut did nothing until its setting was changed again. The shortcut now has its own name, `claude-usage-toggle-menu`, and a shortcut you already set is carried over.
+
 ## 1.7.0 - 2026-12-03
 
 Thanks to @ToS0 for reading usage from a local file per profile (#36).
