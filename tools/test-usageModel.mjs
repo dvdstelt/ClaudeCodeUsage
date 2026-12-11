@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {
     normalizeWindows, normalizeSpend, apiSeverityLevel, limitLabel, limitKey,
-    selectPanelWindows, windowTag, migratePanelWindows, groupPanelWindows, tierIconName,
+    selectPanelWindows, windowTag, migratePanelWindows, migrateToggleMenu, TOGGLE_MENU_KEY,
+    groupPanelWindows, tierIconName,
     shownPercent, pacePercent, shownPace, PANEL_SELECTORS, TIER_ICONS,
     usageFileProblem, USAGE_FILE_MAX_AGE_MS,
 } from '../src/lib/usageModel.js';
@@ -341,6 +342,35 @@ test('migratePanelWindows: seeds the list from the old single choice exactly onc
     // Garbage in the old key is not carried over.
     s = fake({'panel-window': 'nope'});
     migratePanelWindows(s);
+    assert.deepEqual(s.writes, []);
+});
+
+test('migrateToggleMenu: carries a shortcut from the old key once, under the prefixed name', () => {
+    assert.equal(TOGGLE_MENU_KEY, 'claude-usage-toggle-menu');
+    const fake = user => {
+        const writes = [];
+        return {
+            writes,
+            get_user_value: k => (k in user ? user[k] : null),
+            get_strv: k => user[k],
+            set_strv: (k, v) => writes.push([k, v]),
+        };
+    };
+    // Shortcut set under the old key, new key untouched → carry it over.
+    let s = fake({'toggle-menu': ['<Super>u']});
+    migrateToggleMenu(s);
+    assert.deepEqual(s.writes, [[TOGGLE_MENU_KEY, ['<Super>u']]]);
+    // New key already set (or cleared) by the user → leave it alone.
+    s = fake({'toggle-menu': ['<Super>u'], [TOGGLE_MENU_KEY]: []});
+    migrateToggleMenu(s);
+    assert.deepEqual(s.writes, []);
+    // Old key at its default → nothing to migrate.
+    s = fake({});
+    migrateToggleMenu(s);
+    assert.deepEqual(s.writes, []);
+    // Old key cleared by the user → nothing to carry over.
+    s = fake({'toggle-menu': []});
+    migrateToggleMenu(s);
     assert.deepEqual(s.writes, []);
 });
 

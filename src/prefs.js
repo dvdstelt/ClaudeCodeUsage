@@ -15,7 +15,9 @@ import {
 import {loadProfiles, saveProfiles, makeProfileId, labelForDirName, ensureProfiles} from './lib/profiles.js';
 import {getToken, setToken, clearToken, refreshDeadline, SIGN_IN_REMINDER_MS} from './lib/tokenStore.js';
 import {listenForCallback, CallbackCancelled} from './lib/oauthCallback.js';
-import {PANEL_SELECTORS, migratePanelWindows} from './lib/usageModel.js';
+import {
+    PANEL_SELECTORS, migratePanelWindows, migrateToggleMenu, TOGGLE_MENU_KEY,
+} from './lib/usageModel.js';
 import {UI_PAGES} from './lib/uiStyle.js';
 import {buildUiStylePage} from './lib/uiStylePage.js';
 
@@ -83,6 +85,8 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
         // before the switches below read it (the extension does the same, but
         // prefs can open first).
         migratePanelWindows(settings);
+        // The same for a shortcut set under the old `toggle-menu` key.
+        migrateToggleMenu(settings);
 
         const page = new Adw.PreferencesPage({
             title: 'General',
@@ -397,10 +401,10 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             valign: Gtk.Align.CENTER,
         });
         const syncLabel = () => {
-            label.set_accelerator(settings.get_strv('toggle-menu')[0] ?? '');
+            label.set_accelerator(settings.get_strv(TOGGLE_MENU_KEY)[0] ?? '');
         };
         syncLabel();
-        settings.connect('changed::toggle-menu', syncLabel);
+        settings.connect(`changed::${TOGGLE_MENU_KEY}`, syncLabel);
         row.add_suffix(label);
 
         const clear = new Gtk.Button({
@@ -409,7 +413,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
             css_classes: ['flat'],
             tooltip_text: 'Clear the shortcut',
         });
-        clear.connect('clicked', () => settings.set_strv('toggle-menu', []));
+        clear.connect('clicked', () => settings.set_strv(TOGGLE_MENU_KEY, []));
         row.add_suffix(clear);
 
         row.connect('activated', () => this._captureShortcut(settings, window));
@@ -457,7 +461,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
                 return Gdk.EVENT_STOP;
             }
             if (keyval === Gdk.KEY_BackSpace && !mask) {
-                settings.set_strv('toggle-menu', []);
+                settings.set_strv(TOGGLE_MENU_KEY, []);
                 dialog.close();
                 return Gdk.EVENT_STOP;
             }
@@ -471,7 +475,7 @@ export default class ClaudeUsagePreferences extends ExtensionPreferences {
                 return Gdk.EVENT_STOP;
 
             const accel = Gtk.accelerator_name_with_keycode(null, keyval, keycode, mask);
-            settings.set_strv('toggle-menu', [accel]);
+            settings.set_strv(TOGGLE_MENU_KEY, [accel]);
             dialog.close();
             return Gdk.EVENT_STOP;
         });

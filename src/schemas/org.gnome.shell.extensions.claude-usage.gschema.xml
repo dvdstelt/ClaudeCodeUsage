@@ -96,6 +96,11 @@
     </key>
     <key name="toggle-menu" type="as">
       <default><![CDATA[[]]]></default>
+      <summary>Shortcut to open the usage popup (deprecated)</summary>
+      <description>Deprecated: superseded by claude-usage-toggle-menu. The shell keeps one table of keybinding names for all extensions, and other extensions also use "toggle-menu", so the two shortcuts took each other's place. Read once, on first run after the upgrade, to seed claude-usage-toggle-menu.</description>
+    </key>
+    <key name="claude-usage-toggle-menu" type="as">
+      <default><![CDATA[[]]]></default>
       <summary>Shortcut to open the usage popup</summary>
       <description>Keyboard shortcut that opens and closes the usage dropdown, the same as clicking the panel indicator. Empty means no shortcut is bound.</description>
     </key>

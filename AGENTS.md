@@ -117,8 +117,13 @@ the LICENSE, `build.sh`, `tools/`) is repo tooling that stays out of the bundle.
   `poll-seconds` (30-600),
   `panel-position` (`left`|`center`|`right`) + `panel-index` (0-20, where the
   indicator sits in that box; applied live by re-registering it in `_place()`),
-  `toggle-menu` (`as`, keyboard shortcut that opens the popup; empty = unbound,
-  registered with `Main.wm.addKeybinding` like the shell's own panel menus),
+  `claude-usage-toggle-menu` (`as`, keyboard shortcut that opens the popup;
+  empty = unbound, registered with `Main.wm.addKeybinding` like the shell's own
+  panel menus; the key name is also the keybinding name, which the shell keeps
+  in one table shared by every extension, so it must carry the extension's
+  prefix), `toggle-menu` (deprecated generic predecessor, which other
+  extensions also register; read once by `migrateToggleMenu()` to seed
+  `claude-usage-toggle-menu`),
   `profiles` (JSON string, array of `{id, label, configDir}`, each with an
   optional `usageFile` set by hand with dconf),
   `profile-tokens` (JSON string, profile id -> in-app tokens),

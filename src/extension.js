@@ -19,7 +19,8 @@ import {loadProfiles, ensureProfiles} from './lib/profiles.js';
 import {signInReminder} from './lib/tokenStore.js';
 import {
     normalizeWindows, normalizeSpend, selectPanelWindows, groupPanelWindows, windowTag, tierIconName,
-    migratePanelWindows, shownPercent, pacePercent, shownPace,
+    migratePanelWindows, migrateToggleMenu, TOGGLE_MENU_KEY, shownPercent, pacePercent,
+    shownPace,
 } from './lib/usageModel.js';
 import {uiStyle, loadOverrides, boldNumbersMarkup, hoverShade, formatColor} from './lib/uiStyle.js';
 
@@ -1960,8 +1961,9 @@ export default class ClaudeUsageExtension extends Extension {
         // for quick settings). Unbound by default, so nothing is taken from
         // the user until they choose a combination. Meta follows the GSettings
         // key itself, so changing the shortcut needs no extra plumbing.
+        migrateToggleMenu(this._settings);
         Main.wm.addKeybinding(
-            'toggle-menu',
+            TOGGLE_MENU_KEY,
             this._settings,
             Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
             // POPUP matters: while the dropdown is open the shell is in popup
@@ -1985,7 +1987,7 @@ export default class ClaudeUsageExtension extends Extension {
     }
 
     disable() {
-        Main.wm.removeKeybinding('toggle-menu');
+        Main.wm.removeKeybinding(TOGGLE_MENU_KEY);
         this._settings?.disconnectObject(this);
         this._settings = null;
         this._indicator?.destroy();
